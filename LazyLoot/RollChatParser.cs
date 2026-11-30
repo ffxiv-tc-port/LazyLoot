@@ -175,13 +175,18 @@ public sealed class RollChatPieces
     public bool HasPlayerPayload;
     public bool HasItemPayload;
 
-    public static RollChatPieces FromSeString(SeString message, Func<PlayerPayload, uint> worldOf)
+    /// <param name="worldNameOf">
+    /// 跨伺服器玩家的連結結尾之後才是「跨界圖示＋伺服器名」；給了就把這段從連結後文字剝掉
+    /// （伺服器以連結 payload 的世界 id 為準），沒給就照原樣保留。
+    /// </param>
+    public static RollChatPieces FromSeString(SeString message, Func<PlayerPayload, uint> worldOf, Func<uint, string>? worldNameOf = null)
     {
         var pieces = new RollChatPieces();
         var all = new StringBuilder();
         var before = new StringBuilder();
         var after = new StringBuilder();
         var state = 0; // 0＝玩家連結前、1＝連結內、2＝連結結束後
+        var stripWorld = false;
         foreach (var payload in message.Payloads)
         {
             switch (payload)
@@ -199,11 +204,25 @@ public sealed class RollChatPieces
                 case RawPayload raw when state == 1 && IsLinkTerminator(raw):
                     state = 2;
                     continue;
+                case IconPayload { Icon: BitmapFontIcon.CrossWorld } when state == 2 && after.Length == 0:
+                    stripWorld = worldNameOf != null && pieces.PlayerWorldId != 0;
+                    continue;
                 case ITextProvider tp:
                     var t = tp.Text;
                     all.Append(t);
                     if (state == 0) before.Append(t);
-                    else if (state == 2) after.Append(t);
+                    else if (state == 2)
+                    {
+                        if (stripWorld)
+                        {
+                            stripWorld = false;
+                            var world = worldNameOf!(pieces.PlayerWorldId);
+                            if (world.Length > 0 && t.StartsWith(world, StringComparison.Ordinal)) t = t[world.Length..];
+                        }
+
+                        after.Append(t);
+                    }
+
                     continue;
             }
         }
@@ -235,6 +254,16 @@ public sealed class RollChatEvent
     public uint ItemId;
     public bool HadPlayerPayload;
     public bool HadItemPayload;
+    public RollMatchVia Via;
+}
+
+/// <summary>Who 是怎麼認出來的；只用於統計行。</summary>
+public enum RollMatchVia
+{
+    Guess,
+    PlayerLink,
+    RosterNameWorld,
+    RosterName,
 }
 
 public static class RollChatText
@@ -265,27 +294,28 @@ public static class RollChatParser
         if (pieces.HasPlayerPayload && pieces.TextBeforePlayer != null && pieces.TextAfterPlayer != null
             && template.MatchAround(pieces.TextBeforePlayer, pieces.TextAfterPlayer, out var linked))
         {
-            return Make(template, pieces, linked!, new RollerId(RollChatText.Normalize(pieces.PlayerName), pieces.PlayerWorldId), true);
+            return Make(template, pieces, linked!, new RollerId(RollChatText.Normalize(pieces.PlayerName), pieces.PlayerWorldId), RollMatchVia.PlayerLink);
         }
 
         var text = pieces.FullText;
         RosterEntry? best = null;
         Match? bestMatch = null;
         var bestLength = -1;
+        var bestVia = RollMatchVia.Guess;
         foreach (var entry in roster)
         {
-            TryForm(entry, entry.Name + entry.WorldName);
-            TryForm(entry, entry.Name);
+            TryForm(entry, entry.Name + entry.WorldName, entry.WorldName.Length > 0 ? RollMatchVia.RosterNameWorld : RollMatchVia.RosterName);
+            TryForm(entry, entry.Name, RollMatchVia.RosterName);
         }
 
         if (best != null)
-            return Make(template, pieces, bestMatch!, best.Id, true);
+            return Make(template, pieces, bestMatch!, best.Id, bestVia);
 
         var full = template.MatchFull(text);
         if (!full.Success) return null;
-        return Make(template, pieces, full, new RollerId(full.Groups["who"].Value, 0), false);
+        return Make(template, pieces, full, new RollerId(full.Groups["who"].Value, 0), RollMatchVia.Guess);
 
-        void TryForm(RosterEntry entry, string form)
+        void TryForm(RosterEntry entry, string form, RollMatchVia via)
         {
             if (form.Length == 0 || form.Length < bestLength) return;
             for (var at = text.IndexOf(form, StringComparison.Ordinal); at >= 0;
@@ -298,17 +328,19 @@ public static class RollChatParser
                 best = entry;
                 bestMatch = m;
                 bestLength = form.Length;
+                bestVia = via;
                 return;
             }
         }
     }
 
-    private static RollChatEvent Make(RollChatTemplate template, RollChatPieces pieces, Match itemMatch, RollerId who, bool resolved)
+    private static RollChatEvent Make(RollChatTemplate template, RollChatPieces pieces, Match itemMatch, RollerId who, RollMatchVia via)
         => new()
         {
             Kind = template.Kind,
             Who = who,
-            WhoResolved = resolved,
+            WhoResolved = via != RollMatchVia.Guess,
+            Via = via,
             ItemText = RollChatText.Normalize(itemMatch.Groups["item"].Value),
             ItemId = pieces.ItemId,
             HadPlayerPayload = pieces.HasPlayerPayload,

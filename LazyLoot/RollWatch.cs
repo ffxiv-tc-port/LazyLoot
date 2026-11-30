@@ -35,6 +35,7 @@ internal static unsafe class RollWatch
     private static readonly List<LootSlotInfo> Slots = [];
     private static readonly Dictionary<uint, string> ItemNames = [];
     private static readonly Dictionary<uint, string> WorldNames = [];
+    private static readonly Func<uint, string> WorldNameOf = WorldName;
     private static List<RollChatTemplate>? _templates;
     private static List<RosterEntry> _roster = [];
     private static uint _localWorldId;
@@ -43,6 +44,9 @@ internal static unsafe class RollWatch
     private static bool _subscribed;
     private static bool _syncFailureLogged;
     private static bool _parseFailureLogged;
+    private static bool _rosterFailureLogged;
+    private static bool _rosterReadFailed;
+    private static int _rosterFromParty, _rosterFromCrossRealm, _rosterFromAlliance;
 
     internal static RollLedger State => Ledger;
 
@@ -84,6 +88,12 @@ internal static unsafe class RollWatch
         }
     }
 
+    /// <summary>呼叫端先 <see cref="RollLedger.BuildView"/>（它更新「看到名單外的人」）再問。</summary>
+    internal static RosterHealth RosterHealth
+        => _rosterReadFailed ? RosterHealth.Unavailable : RollWatchLogic.Health(_roster.Count, Ledger.SawOutsider);
+
+    internal static bool RosterReadFailed => _rosterReadFailed;
+
     private static void OnFrameworkUpdate(IFramework framework)
     {
         try
@@ -112,7 +122,7 @@ internal static unsafe class RollWatch
             SyncSlots();
             if (!Ledger.Active) return;
 
-            var pieces = RollChatPieces.FromSeString(message, p => p.World.RowId);
+            var pieces = RollChatPieces.FromSeString(message, p => p.World.RowId, WorldNameOf);
             RefreshRoster(false);
             var isRollKind = false;
             foreach (var t in templates)
@@ -189,10 +199,17 @@ internal static unsafe class RollWatch
                 SelfState(it), it.RollResult == RollResult.Awarded));
         }
 
+        var wasActive = Ledger.Active;
         var summary = Ledger.SyncSlots(Slots, NowMs);
+        if (!wasActive && Ledger.Active)
+        {
+            RefreshRoster(true);
+            Svc.Log.Information($"{Prefix} 擲骰名單：本輪開始，名單 {_roster.Count} 人{RosterBreakdown()}");
+        }
+
         if (summary == null) return;
         ForceFloating = false;
-        Svc.Log.Information($"{Prefix} 擲骰名單統計：{summary}");
+        Svc.Log.Information($"{Prefix} 擲骰名單統計：{summary}；名單 {_roster.Count} 人{RosterBreakdown()}");
     }
 
     private static SelfRollState SelfState(in LootItem it) => it.RollResult switch
@@ -230,36 +247,79 @@ internal static unsafe class RollWatch
     }
 
     /// <summary>
-    /// 自己小隊（跨伺服器小隊亦可）；看到名單外的人擲骰時才把團隊其他小隊加進來
+    /// 自己＋小隊（遊戲小隊與跨伺服器小隊都讀、依名字＋伺服器去重）；看到名單外的人擲骰時才把團隊其他小隊加進來
     /// ——各小隊寶箱分開時，加進來只會讓「還沒看到」多出一堆不相干的人。
+    /// 副本內（含任務搜尋器湊的跨伺服器隊伍）成員在遊戲小隊；跨伺服器招募小隊在副本外只在 InfoProxyCrossRealm。
     /// </summary>
     private static void RefreshRoster(bool force)
     {
         var now = NowMs;
-        if (!force && now - _rosterAtMs < RosterRefreshMs) return;
+        if (!force && !RollWatchLogic.IsDue(now, _rosterAtMs, RosterRefreshMs)) return;
         _rosterAtMs = now;
 
         var roster = new List<RosterEntry>();
-        var local = Svc.Objects.LocalPlayer;
-        if (local == null)
+        _rosterFromParty = _rosterFromCrossRealm = _rosterFromAlliance = 0;
+        _rosterReadFailed = false;
+        try
         {
-            _roster = roster;
-            return;
+            var local = Svc.Objects.LocalPlayer;
+            if (local == null)
+            {
+                _roster = roster;
+                return;
+            }
+
+            _localWorldId = local.CurrentWorld.RowId;
+            AddMember(roster, local.Name.TextValue, local.HomeWorld.RowId, true);
+            foreach (var m in Svc.Party)
+                if (AddMember(roster, m.Name.TextValue, m.World.RowId, false)) _rosterFromParty++;
+            if (UniversalParty.IsCrossWorldParty)
+                foreach (var m in UniversalParty.Members)
+                    if (AddMember(roster, m.Name, m.HomeWorld.RowId, false)) _rosterFromCrossRealm++;
+            if (Ledger.SawOutsider)
+                _rosterFromAlliance = AddAllianceMembers(roster);
+        }
+        catch (Exception ex)
+        {
+            _rosterReadFailed = true;
+            if (!_rosterFailureLogged)
+            {
+                _rosterFailureLogged = true;
+                Svc.Log.Warning(ex, $"{Prefix} 擲骰名單：讀取小隊名單失敗（之後同樣的失敗不再記錄）");
+            }
         }
 
-        _localWorldId = local.CurrentWorld.RowId;
-        foreach (var m in UniversalParty.Members)
-        {
-            var worldId = m.HomeWorld.RowId;
-            roster.Add(new RosterEntry(RollChatText.Normalize(m.Name), worldId, RollChatText.Normalize(WorldName(worldId)), roster.Count == 0));
-        }
-
-        if (Ledger.SawOutsider)
-            AddAllianceMembers(roster);
         _roster = roster;
     }
 
-    private static void AddAllianceMembers(List<RosterEntry> roster)
+    /// <summary>只有計數與來源，不含角色名。</summary>
+    private static string RosterBreakdown()
+    {
+        bool crossWorld;
+        try
+        {
+            crossWorld = UniversalParty.IsCrossWorldParty;
+        }
+        catch (Exception)
+        {
+            crossWorld = false;
+        }
+
+        return $"（自己 {(_roster.Count > 0 ? 1 : 0)}、小隊 {_rosterFromParty}、跨伺服器小隊 {_rosterFromCrossRealm}（旗標 {crossWorld}）"
+               + $"、團隊 {_rosterFromAlliance}；遊戲小隊人數 {Svc.Party.Length}；讀取失敗 {_rosterReadFailed}；狀態 {RosterHealth}）";
+    }
+
+    private static bool AddMember(List<RosterEntry> roster, string? name, uint worldId, bool isSelf)
+    {
+        var clean = RollChatText.Normalize(name);
+        if (clean.Length == 0) return false;
+        foreach (var r in roster)
+            if (r.WorldId == worldId && string.Equals(r.Name, clean, StringComparison.Ordinal)) return false;
+        roster.Add(new RosterEntry(clean, worldId, RollChatText.Normalize(WorldName(worldId)), isSelf));
+        return true;
+    }
+
+    private static int AddAllianceMembers(List<RosterEntry> roster)
     {
         GroupManager* gm;
         try
@@ -268,17 +328,17 @@ internal static unsafe class RollWatch
         }
         catch (InvalidOperationException)
         {
-            return;
+            return 0;
         }
 
-        if (gm == null || !gm->MainGroup.IsAlliance) return;
+        if (gm == null || !gm->MainGroup.IsAlliance) return 0;
+        var added = 0;
         foreach (ref readonly var m in gm->MainGroup.AllianceMembers)
         {
             if ((m.Flags & 1) == 0) continue;
-            var name = RollChatText.Normalize(m.NameString);
-            if (name.Length == 0) continue;
-            var entry = new RosterEntry(name, m.HomeWorld, RollChatText.Normalize(WorldName(m.HomeWorld)), false);
-            if (!roster.Exists(r => r.Id == entry.Id)) roster.Add(entry);
+            if (AddMember(roster, m.NameString, m.HomeWorld, false)) added++;
         }
+
+        return added;
     }
 }

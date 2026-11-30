@@ -36,6 +36,41 @@ public sealed class RollWatchItem
     public readonly List<RollWatchMember> Waiting = [];
 }
 
+/// <summary>名單讀取狀態：不是 Ok 時，列上要看得出「讀不到」，不能把空的等待名單畫成「都擲完了」。</summary>
+public enum RosterHealth
+{
+    Ok,
+    /// <summary>名單是空的（連自己都讀不到）。</summary>
+    Unavailable,
+    /// <summary>只讀到自己，卻看到別人擲骰。</summary>
+    OnlySelf,
+}
+
+/// <summary>某件戰利品的「還沒看到擲骰」那一列要畫成什麼。</summary>
+public enum WaitingShown
+{
+    AllRolled,
+    Listed,
+    Unknown,
+}
+
+public static class RollWatchLogic
+{
+    /// <summary><paramref name="lastMs"/>＝long.MinValue 代表從沒做過；直接相減會溢位成負數而永遠不到期。</summary>
+    public static bool IsDue(long nowMs, long lastMs, long intervalMs)
+        => lastMs == long.MinValue || nowMs - lastMs >= intervalMs;
+
+    public static RosterHealth Health(int rosterCount, bool sawOthersRolling)
+        => rosterCount == 0 ? RosterHealth.Unavailable
+            : rosterCount == 1 && sawOthersRolling ? RosterHealth.OnlySelf
+            : RosterHealth.Ok;
+
+    public static WaitingShown Waiting(RollWatchItem item, RosterHealth health)
+        => item.Waiting.Count > 0 ? WaitingShown.Listed
+            : health == RosterHealth.Ok ? WaitingShown.AllRolled
+            : WaitingShown.Unknown;
+}
+
 /// <summary>
 /// 一輪拾取（拾取清單從有東西到清空）的擲骰帳本。純邏輯，單執行緒（框架執行緒）使用。
 /// 契約：物品以「剝過的名稱文字」當鍵；同名多件合併成一列，件數＝目前清單裡這個名字的格數。
@@ -70,6 +105,7 @@ public sealed class RollLedger
     private readonly HashSet<RollerId> _outsiders = [];
 
     private int _results, _awards, _unparsed, _whoUnresolved, _itemUnmatched, _playerLinks, _itemLinks, _events;
+    private int _viaLink, _viaNameWorld, _viaName;
     private long _sessionStartMs;
 
     public bool Active { get; private set; }
@@ -135,6 +171,12 @@ public sealed class RollLedger
         if (ev.HadPlayerPayload) _playerLinks++;
         if (ev.HadItemPayload) _itemLinks++;
         if (!ev.WhoResolved) _whoUnresolved++;
+        switch (ev.Via)
+        {
+            case RollMatchVia.PlayerLink: _viaLink++; break;
+            case RollMatchVia.RosterNameWorld: _viaNameWorld++; break;
+            case RollMatchVia.RosterName: _viaName++; break;
+        }
 
         var key = ResolveKey(ev);
         if (!_items.TryGetValue(key, out var st) || st.Copies == 0) _itemUnmatched++;
@@ -294,7 +336,8 @@ public sealed class RollLedger
         return $"本輪 {_slotsSeen.Count} 件、{(nowMs - _sessionStartMs) / 1000} 秒；擲骰通知 {_marks.Count} 則"
                + $"（比該物品第一則開獎／分配早 ≥{EarlyMarginMs / 1000} 秒：{early}、開獎前 {EarlyMarginMs / 1000} 秒內或之後：{burst}、該物品沒看到開獎：{noReveal}）"
                + $"、開獎 {_results} 則、分配 {_awards} 則；事件 {_events} 則中帶玩家連結 {_playerLinks}、帶物品連結 {_itemLinks}"
-               + $"、對不上名單 {_whoUnresolved}、對不上拾取清單 {_itemUnmatched}；擲骰類訊息解析失敗 {_unparsed} 則";
+               + $"、對不上名單 {_whoUnresolved}、對不上拾取清單 {_itemUnmatched}；擲骰類訊息解析失敗 {_unparsed} 則"
+               + $"；認出擲骰者：玩家連結 {_viaLink}、名單名字＋伺服器 {_viaNameWorld}、名單只有名字 {_viaName}";
     }
 
     private void Reset()
@@ -305,6 +348,7 @@ public sealed class RollLedger
         _marks.Clear();
         _outsiders.Clear();
         _results = _awards = _unparsed = _whoUnresolved = _itemUnmatched = _playerLinks = _itemLinks = _events = 0;
+        _viaLink = _viaNameWorld = _viaName = 0;
         Active = false;
         Version++;
     }

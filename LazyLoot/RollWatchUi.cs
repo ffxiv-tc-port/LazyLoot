@@ -26,10 +26,10 @@ public unsafe class RollWatchUi : Window
     private Vector2 _position;
     private Vector2 _pivot;
 
-    private sealed record ItemLines(string Header, string Counts, string? Rolled, string? Waiting, bool SelfPassed, long AgeMs);
+    private sealed record ItemLines(string Header, string Counts, string? Rolled, string? Waiting, WaitingShown WaitingShown, bool SelfPassed, long AgeMs);
 
     private List<ItemLines> _lines = [];
-    private bool _rosterMissing;
+    private RosterHealth _rosterHealth;
     private int _viewVersion = -1;
     private long _viewAtMs = long.MinValue;
     private int _closedSessionId = -1;
@@ -124,8 +124,13 @@ public unsafe class RollWatchUi : Window
             ImGui.EndTooltip();
         }
 
-        if (_rosterMissing)
-            ImGui.TextColored(ImGuiColors.DalamudGrey, "Party list unavailable: only players seen rolling are shown.".Loc());
+        if (_rosterHealth != RosterHealth.Ok)
+        {
+            ImGui.TextColored(ImGuiColors.DalamudYellow, _rosterHealth == RosterHealth.OnlySelf
+                ? "Only you were read from the party list: others are shown only once seen rolling.".Loc()
+                : "Party list unavailable: only players seen rolling are shown.".Loc());
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(RosterReason());
+        }
 
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + maxWidth);
         foreach (var line in _lines)
@@ -151,16 +156,33 @@ public unsafe class RollWatchUi : Window
             else if (headerHovered) ImGui.SetTooltip(line.Rolled);
         }
 
-        if (line.Waiting == null)
-            ImGui.TextColored(ImGuiColors.HealerGreen, "Everyone listed has rolled - waiting for the result.".Loc());
-        else
-            ImGui.TextColored(ImGuiColors.DalamudYellow with { W = 0.75f }, line.Waiting);
+        switch (line.WaitingShown)
+        {
+            case WaitingShown.AllRolled:
+                ImGui.TextColored(ImGuiColors.HealerGreen, "Everyone listed has rolled - waiting for the result.".Loc());
+                break;
+            case WaitingShown.Unknown:
+                ImGui.TextColored(ImGuiColors.DalamudGrey, "Not seen rolling (or passed): ? (party list unavailable)".Loc());
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip(RosterReason());
+                break;
+            default:
+                ImGui.TextColored(ImGuiColors.DalamudYellow with { W = 0.75f }, line.Waiting ?? string.Empty);
+                break;
+        }
 
         if (line.SelfPassed)
             ImGui.TextColored(ImGuiColors.DalamudGrey, "You passed on this item.".Loc());
     }
 
-    private static ItemLines ToLines(RollWatchItem item)
+    private string RosterReason()
+    {
+        if (RollWatch.RosterReadFailed) return "Reading the party list failed; details are in dalamud.log.".Loc();
+        return _rosterHealth == RosterHealth.OnlySelf
+            ? "The game's party list and cross-world party list both contain only you.".Loc()
+            : "Your character could not be read yet (for example while changing areas).".Loc();
+    }
+
+    private static ItemLines ToLines(RollWatchItem item, RosterHealth health)
     {
         var copies = item.Copies > 1 ? $" ×{item.Copies}" : string.Empty;
         var done = item.Rolled.Count(r => r.Count >= item.Copies);
@@ -170,6 +192,7 @@ public unsafe class RollWatchUi : Window
             "rolled ??/??, ??s".Loc(done, listed, item.AgeMs / 1000),
             item.Rolled.Count > 0 ? "Rolled: ??".Loc(Join(item.Rolled, item.Copies)) : null,
             item.Waiting.Count > 0 ? "Not seen rolling (or passed): ??".Loc(Join(item.Waiting, item.Copies)) : null,
+            RollWatchLogic.Waiting(item, health),
             item.Self == SelfRollState.Passed,
             item.AgeMs);
     }
@@ -187,8 +210,9 @@ public unsafe class RollWatchUi : Window
         var ledger = RollWatch.State;
         if (ledger.Version == _viewVersion && now - _viewAtMs < ViewRefreshMs) return;
         var roster = RollWatch.Roster;
-        _rosterMissing = roster.Count == 0;
-        _lines = ledger.BuildView(roster, now).Select(ToLines).ToList();
+        var items = ledger.BuildView(roster, now);
+        _rosterHealth = RollWatch.RosterHealth;
+        _lines = items.Select(i => ToLines(i, _rosterHealth)).ToList();
         _viewVersion = ledger.Version;
         _viewAtMs = now;
     }
