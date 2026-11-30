@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace LazyLoot;
+
+/// <summary>本機玩家自己在某件戰利品上的狀態（來自拾取清單，是確定值）。</summary>
+public enum SelfRollState
+{
+    Unknown,
+    NotRolled,
+    Rolled,
+    Passed,
+}
+
+/// <summary>拾取清單一格的快照；名字由呼叫端查好。</summary>
+public readonly record struct LootSlotInfo(uint ChestObjectId, uint ChestItemIndex, uint ItemId, string Name, SelfRollState Self, bool Awarded);
+
+public sealed class RollWatchMember
+{
+    public RollerId Id;
+    public string Display = string.Empty;
+    public bool IsSelf;
+    /// <summary>看到的擲骰次數（同名多件時可能小於件數）。</summary>
+    public int Count;
+}
+
+public sealed class RollWatchItem
+{
+    public string Name = string.Empty;
+    public int Copies;
+    public long AgeMs;
+    public SelfRollState Self;
+    public readonly List<RollWatchMember> Rolled = [];
+    /// <summary>名單上還沒看到擲骰的人：可能還沒按，也可能已放棄（放棄沒有聊天通知）。</summary>
+    public readonly List<RollWatchMember> Waiting = [];
+}
+
+/// <summary>
+/// 一輪拾取（拾取清單從有東西到清空）的擲骰帳本。純邏輯，單執行緒（框架執行緒）使用。
+/// 契約：物品以「剝過的名稱文字」當鍵；同名多件合併成一列，件數＝目前清單裡這個名字的格數。
+/// </summary>
+public sealed class RollLedger
+{
+    /// <summary>開獎後這麼久都沒看到分配訊息，就當這件已定案（分配訊息對不上時的退路）。</summary>
+    public const long SettleAfterResultMs = 5000;
+    /// <summary>擲骰通知比該物品第一則開獎／分配早這麼多以上，才算「開獎前就收到」。</summary>
+    public const long EarlyMarginMs = 1000;
+
+    private sealed class ItemState
+    {
+        public string Name = string.Empty;
+        public int Copies;
+        public long FirstSeenMs;
+        public SelfRollState Self;
+        public bool AllAwarded;
+        public readonly Dictionary<RollerId, int> Marks = [];
+        public readonly Dictionary<RollerId, int> Results = [];
+        public int Awards;
+        public long? FirstRevealMs;
+        public long LastResultMs;
+    }
+
+    private readonly record struct MarkStamp(string Key, long AtMs);
+
+    private readonly Dictionary<string, ItemState> _items = new(StringComparer.Ordinal);
+    private readonly Dictionary<uint, string> _nameById = [];
+    private readonly HashSet<(uint, uint, uint)> _slotsSeen = [];
+    private readonly List<MarkStamp> _marks = [];
+    private readonly HashSet<RollerId> _outsiders = [];
+
+    private int _results, _awards, _unparsed, _whoUnresolved, _itemUnmatched, _playerLinks, _itemLinks, _events;
+    private long _sessionStartMs;
+
+    public bool Active { get; private set; }
+    /// <summary>每開一輪 +1；UI 用它判斷「這一輪已經被使用者關掉」。</summary>
+    public int SessionId { get; private set; }
+    /// <summary>內容有變就 +1，UI 依此決定要不要重建畫面資料。</summary>
+    public int Version { get; private set; }
+    /// <summary>本輪看到名單外的人擲骰（例如團隊其他小隊）。</summary>
+    public bool SawOutsider => _outsiders.Count > 0;
+
+    /// <summary>同步拾取清單。清單由有變空時回傳本輪統計（只有計數），否則回 null。</summary>
+    public string? SyncSlots(IReadOnlyList<LootSlotInfo> slots, long nowMs)
+    {
+        if (slots.Count == 0)
+        {
+            if (!Active) return null;
+            var summary = Summarize(nowMs);
+            Reset();
+            return summary;
+        }
+
+        if (!Active)
+        {
+            Reset();
+            Active = true;
+            SessionId++;
+            _sessionStartMs = nowMs;
+        }
+
+        foreach (var s in _items.Values)
+        {
+            s.Copies = 0;
+            s.AllAwarded = true;
+            s.Self = SelfRollState.Unknown;
+        }
+
+        foreach (var slot in slots)
+        {
+            var key = RollChatText.Normalize(slot.Name);
+            if (key.Length == 0) key = "#" + slot.ItemId;
+            _slotsSeen.Add((slot.ChestObjectId, slot.ChestItemIndex, slot.ItemId));
+            _nameById[slot.ItemId] = key;
+            var st = GetOrAdd(key, nowMs);
+            st.AllAwarded = (st.Copies == 0 || st.AllAwarded) && slot.Awarded;
+            st.Copies++;
+            if (st.Self == SelfRollState.Unknown || slot.Self == SelfRollState.NotRolled)
+                st.Self = slot.Self;
+        }
+
+        Version++;
+        return null;
+    }
+
+    public void CountUnparsed()
+    {
+        if (Active) _unparsed++;
+    }
+
+    public void Record(RollChatEvent ev, long nowMs)
+    {
+        if (!Active) return;
+        _events++;
+        if (ev.HadPlayerPayload) _playerLinks++;
+        if (ev.HadItemPayload) _itemLinks++;
+        if (!ev.WhoResolved) _whoUnresolved++;
+
+        var key = ResolveKey(ev);
+        if (!_items.TryGetValue(key, out var st) || st.Copies == 0) _itemUnmatched++;
+        st ??= GetOrAdd(key, nowMs);
+
+        switch (ev.Kind)
+        {
+            case RollChatKind.Cast:
+                Bump(st.Marks, ev.Who);
+                _marks.Add(new MarkStamp(key, nowMs));
+                break;
+            case RollChatKind.Result:
+                Bump(st.Results, ev.Who);
+                st.FirstRevealMs ??= nowMs;
+                st.LastResultMs = nowMs;
+                _results++;
+                break;
+            case RollChatKind.Award:
+                st.Awards++;
+                st.FirstRevealMs ??= nowMs;
+                _awards++;
+                break;
+        }
+
+        Version++;
+    }
+
+    /// <summary>
+    /// 目前還沒定案的戰利品，以及每件的已擲／還沒看到。<paramref name="roster"/> 是自己小隊（必要時含團隊）。
+    /// 自己的狀態以拾取清單為準：放棄了就不列在等待裡。
+    /// </summary>
+    public List<RollWatchItem> BuildView(IReadOnlyList<RosterEntry> roster, long nowMs)
+    {
+        var view = new List<RollWatchItem>();
+        if (!Active) return view;
+
+        var duplicateNames = roster.GroupBy(r => r.Name, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var st in _items.Values)
+        {
+            if (IsSettled(st, nowMs)) continue;
+
+            var item = new RollWatchItem
+            {
+                Name = st.Name,
+                Copies = st.Copies,
+                AgeMs = nowMs - st.FirstSeenMs,
+                Self = st.Self,
+            };
+
+            var credited = new HashSet<RollerId>();
+            foreach (var member in roster)
+            {
+                var count = CountFor(st, member.Id, credited);
+                if (member.IsSelf)
+                {
+                    if (st.Self == SelfRollState.Passed) continue;
+                    if (st.Self == SelfRollState.Rolled) count = Math.Max(count, st.Copies);
+                }
+
+                var row = new RollWatchMember
+                {
+                    Id = member.Id,
+                    IsSelf = member.IsSelf,
+                    Count = Math.Min(count, st.Copies),
+                    Display = duplicateNames.Contains(member.Name) && member.WorldName.Length > 0
+                        ? $"{member.Name}@{member.WorldName}"
+                        : member.Name,
+                };
+                if (row.Count > 0) item.Rolled.Add(row);
+                if (row.Count < st.Copies) item.Waiting.Add(row);
+            }
+
+            foreach (var id in st.Marks.Keys.Concat(st.Results.Keys).Distinct())
+            {
+                if (credited.Contains(id)) continue;
+                credited.Add(id);
+                _outsiders.Add(id);
+                item.Rolled.Add(new RollWatchMember
+                {
+                    Id = id,
+                    Display = id.Name,
+                    Count = Math.Min(Math.Max(Get(st.Marks, id), Get(st.Results, id)), st.Copies),
+                });
+            }
+
+            view.Add(item);
+        }
+
+        return view;
+    }
+
+    private static int CountFor(ItemState st, RollerId member, HashSet<RollerId> credited)
+    {
+        var marks = 0;
+        var results = 0;
+        foreach (var (id, n) in st.Marks)
+        {
+            if (!id.SameAs(member)) continue;
+            marks += n;
+            credited.Add(id);
+        }
+
+        foreach (var (id, n) in st.Results)
+        {
+            if (!id.SameAs(member)) continue;
+            results += n;
+            credited.Add(id);
+        }
+
+        return Math.Max(marks, results);
+    }
+
+    private static bool IsSettled(ItemState st, long nowMs)
+    {
+        if (st.Copies == 0) return true;
+        if (st.AllAwarded) return true;
+        if (st.Awards >= st.Copies) return true;
+        return st.Awards == 0 && st.Results.Count > 0 && nowMs - st.LastResultMs >= SettleAfterResultMs;
+    }
+
+    private string ResolveKey(RollChatEvent ev)
+    {
+        if (ev.ItemId != 0 && _nameById.TryGetValue(ev.ItemId, out var byId)) return byId;
+        return ev.ItemText.Length > 0 ? ev.ItemText : "#" + ev.ItemId;
+    }
+
+    private ItemState GetOrAdd(string key, long nowMs)
+    {
+        if (_items.TryGetValue(key, out var st)) return st;
+        st = new ItemState { Name = key, FirstSeenMs = nowMs };
+        _items[key] = st;
+        return st;
+    }
+
+    private static void Bump(Dictionary<RollerId, int> map, RollerId who)
+        => map[who] = Get(map, who) + 1;
+
+    private static int Get(Dictionary<RollerId, int> map, RollerId who)
+        => map.TryGetValue(who, out var n) ? n : 0;
+
+    /// <summary>
+    /// 只有計數、沒有角色名。核心問題：擲骰通知是按下就送（早到）還是開獎才一起出現（擠在開獎前後）。
+    /// </summary>
+    public string Summarize(long nowMs)
+    {
+        int early = 0, burst = 0, noReveal = 0;
+        foreach (var m in _marks)
+        {
+            var reveal = _items.TryGetValue(m.Key, out var st) ? st.FirstRevealMs : null;
+            if (reveal == null) noReveal++;
+            else if (reveal.Value - m.AtMs >= EarlyMarginMs) early++;
+            else burst++;
+        }
+
+        return $"本輪 {_slotsSeen.Count} 件、{(nowMs - _sessionStartMs) / 1000} 秒；擲骰通知 {_marks.Count} 則"
+               + $"（比該物品第一則開獎／分配早 ≥{EarlyMarginMs / 1000} 秒：{early}、開獎前 {EarlyMarginMs / 1000} 秒內或之後：{burst}、該物品沒看到開獎：{noReveal}）"
+               + $"、開獎 {_results} 則、分配 {_awards} 則；事件 {_events} 則中帶玩家連結 {_playerLinks}、帶物品連結 {_itemLinks}"
+               + $"、對不上名單 {_whoUnresolved}、對不上拾取清單 {_itemUnmatched}；擲骰類訊息解析失敗 {_unparsed} 則";
+    }
+
+    private void Reset()
+    {
+        _items.Clear();
+        _nameById.Clear();
+        _slotsSeen.Clear();
+        _marks.Clear();
+        _outsiders.Clear();
+        _results = _awards = _unparsed = _whoUnresolved = _itemUnmatched = _playerLinks = _itemLinks = _events = 0;
+        Active = false;
+        Version++;
+    }
+}

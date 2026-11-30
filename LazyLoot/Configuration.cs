@@ -25,6 +25,10 @@ namespace LazyLoot
         public bool FulfEnabled = false;
         public bool ShowDtrEntry = true;
         public bool ShowLootButtons = true;
+        // 擲骰名單：貼在拾取視窗旁；拾取視窗沒開時，有戰利品擱置超過秒數才浮出。
+        public bool ShowRollWatch = true;
+        public bool ShowRollWatchFloating = true;
+        public int RollWatchFloatingDelaySeconds = 15;
 
         // Output
         public bool EnableChatLogMessage = true;

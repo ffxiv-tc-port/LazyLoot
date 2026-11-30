@@ -4,6 +4,7 @@ using Dalamud.Game.Gui.Dtr;
 using Dalamud.Game.Text;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
+using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
@@ -36,6 +37,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     internal static Configuration Config;
     private static ConfigUi _configUi;
     private static LootButtonsUi _lootButtonsUi;
+    private static WindowSystem _rollWatchWindows;
+    private static RollWatchUi _rollWatchFloating;
     private static IDtrBarEntry _dtrEntry;
     private static (bool Enabled, int Roll, bool Locked)? _dtrShownKey;
 
@@ -103,6 +106,14 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         });
 
         Svc.Framework.Update += OnFrameworkUpdate;
+
+        // 擲骰名單在主處理器之後訂閱：它擲例外時只會跳過自己，不會讓自動擲骰那一幀被跳過。
+        _rollWatchWindows = new WindowSystem("LazyLootRollWatch");
+        _rollWatchWindows.AddWindow(new RollWatchUi(docked: true));
+        _rollWatchFloating = new RollWatchUi(docked: false);
+        _rollWatchWindows.AddWindow(_rollWatchFloating);
+        Svc.PluginInterface.UiBuilder.Draw += _rollWatchWindows.Draw;
+        RollWatch.Refresh();
 
         _stopAllProvider = Svc.PluginInterface.GetIpcProvider<string, object>(StopAllIpcName);
         _stopAllProvider.RegisterAction(RequestStopAll);
@@ -199,6 +210,9 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             case "diag":
                 ToggleRollDiagnostics(args.Length >= 2 ? args[1] : null);
                 return;
+            case "rolls":
+                ShowRollWatchNow();
+                return;
             default:
                 RollingCommand(null!, arguments);
                 return;
@@ -229,6 +243,24 @@ public class LazyLoot : IDalamudPlugin, IDisposable
                 ? "Roll diagnostics logging is now ON. This writes a log line for every system message - turn it off when you are done.".Loc()
                 : "Roll diagnostics logging is now OFF.".Loc()),
         }));
+    }
+
+    /// <summary><c>/lazy rolls</c>：本輪拾取立刻叫出浮動擲骰名單（不等擱置秒數），本輪結束自動取消。</summary>
+    private static void ShowRollWatchNow()
+    {
+        string text;
+        if (!Config.ShowRollWatch)
+            text = "The roll list is turned off in the settings.".Loc();
+        else if (!RollWatch.State.Active)
+            text = "There is no loot waiting to be rolled on right now.".Loc();
+        else
+        {
+            RollWatch.ForceFloating = true;
+            _rollWatchFloating.IsOpen = true;
+            return;
+        }
+
+        Svc.Chat.Print(new SeString(new TextPayload("[LazyLoot] "), new TextPayload(text)));
     }
 
     private static void CycleFulf(bool forward)
@@ -298,6 +330,12 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         Svc.Commands.RemoveHandler("/fulf");
 
         _lootButtonsUi?.Dispose();
+        RollWatch.Disable();
+        if (_rollWatchWindows != null)
+        {
+            Svc.PluginInterface.UiBuilder.Draw -= _rollWatchWindows.Draw;
+            _rollWatchWindows.RemoveAllWindows();
+        }
 
         ECommonsMain.Dispose();
         PunishLibMain.Dispose();
@@ -414,6 +452,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         }
 
         _dtrEntry.Shown = Config.ShowDtrEntry;
+        _rollWatchFloating.ReopenForNewSession();
 
         if (isWeeklyLockedDutyActive) return;
 

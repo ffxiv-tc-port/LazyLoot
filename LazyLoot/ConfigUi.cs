@@ -3,6 +3,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using ECommons;
 using ECommons.DalamudServices;
@@ -68,6 +69,8 @@ public class ConfigUi : Window, IDisposable
                 DrawDtrToggle();
                 ImGui.Separator();
                 DrawLootButtonsToggle();
+                ImGui.Separator();
+                DrawRollWatchToggle();
                 ImGui.Separator();
                 DrawFulf();
                 ImGui.Separator();
@@ -1007,6 +1010,37 @@ public class ConfigUi : Window, IDisposable
             LazyLoot.Config.ShowLootButtons ? "Buttons Enabled".Loc() : "Buttons Disabled".Loc()
         );
         ImGui.TextWrapped("Show Need All / Greed All / Pass All buttons just below the game's loot window. They only roll when clicked, exactly like /lazy need, /lazy greed and /lazy pass, including the roll delays and your restrictions.".Loc());
+    }
+
+    private static void DrawRollWatchToggle()
+    {
+        ImGui.Spacing();
+        ImGui.Text("Roll List".Loc());
+        if (ImGui.Checkbox("###LazyLootRollWatchEnabled", ref LazyLoot.Config.ShowRollWatch))
+        {
+            LazyLoot.Config.Save();
+            RollWatch.Refresh();
+        }
+
+        ImGui.SameLine();
+        ImGui.TextColored(
+            LazyLoot.Config.ShowRollWatch ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
+            LazyLoot.Config.ShowRollWatch ? "Roll List Enabled".Loc() : "Roll List Disabled".Loc());
+        ImGuiComponents.HelpMarker(
+            "For each item still being rolled on, lists who has rolled and who has not been seen rolling yet. The game never announces a pass, so \"not seen rolling\" also includes players who passed. Works whether or not automatic rolling (FULF) is on. /lazy rolls shows it right away.".Loc());
+        ImGui.TextWrapped("Shown next to the game's loot window while it is open.".Loc());
+
+        using (ImRaii.Disabled(!LazyLoot.Config.ShowRollWatch))
+        {
+            if (ImGui.Checkbox("Also show a small window when loot is stuck and the loot window is closed".Loc(),
+                    ref LazyLoot.Config.ShowRollWatchFloating))
+                LazyLoot.Config.Save();
+
+            ImGui.SetNextItemWidth(100 * ImGui.GetFontSize() / 16f);
+            if (ImGui.SliderInt("Seconds an item must wait before the small window appears".Loc(),
+                    ref LazyLoot.Config.RollWatchFloatingDelaySeconds, 0, 60))
+                LazyLoot.Config.Save();
+        }
     }
 
     private void DrawFulf()
