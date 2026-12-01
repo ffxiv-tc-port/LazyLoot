@@ -1,6 +1,7 @@
 ﻿using ECommons.DalamudServices;
 using ECommons.GameHelpers;
 using ECommons.Logging;
+using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Component.Exd;
@@ -396,12 +397,19 @@ internal static class Roller
             Player.Object?.ClassJob.RowId is not (1 or 19))
         {
             DuoLog.Debug(
-                $@"{lootItem.Value.Name} has been passed due to not being an item to your current job and is a GLA/PLD weapon set ({Player.Object?.ClassJob.Value.Name}) [Pass Not For Job]");
+                "?? has been passed due to not being an item to your current job and is a ??/?? weapon set (??) [Pass Not For Job]".Loc(
+                    lootItem.Value.Name.ToString(), ClassJobName(1), ClassJobName(19),
+                    Player.Object?.ClassJob.Value.Name.ToString() ?? "?"));
             return RollResult.Passed;
         }
 
         return RollResult.UnAwarded;
     }
+
+    private static string ClassJobName(uint classJobId)
+        => Svc.Data.GetExcelSheet<ClassJob>().GetRowOrDefault(classJobId)?.Name.ToString() is { Length: > 0 } name
+            ? name
+            : classJobId.ToString();
 
     public static void UpdateFadedCopy(uint itemId, out List<uint> orchId)
     {
