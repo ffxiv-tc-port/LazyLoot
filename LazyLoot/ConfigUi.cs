@@ -60,7 +60,9 @@ public class ConfigUi : Window, IDisposable
         {
             if (ImGui.BeginTabItem("Features".Loc()))
             {
-                DrawFeatures();
+                DrawFulfToggle();
+                ImGui.Separator();
+                DrawCommandHelp();
                 ImGui.Separator();
                 DrawRollingDelay();
                 ImGui.Separator();
@@ -186,30 +188,73 @@ public class ConfigUi : Window, IDisposable
         base.OnClose();
     }
 
-    private static void DrawFeatures()
+    /// <summary>Numeric/combo field width, scaled with the font size (16 = Dalamud's stock font size).</summary>
+    private static float NumericFieldWidth => 100 * ImGui.GetFontSize() / 16f;
+
+    private static readonly string[] LazyCommands = ["/lazy need", "/lazy greed", "/lazy pass"];
+    private static readonly string[] FulfCommands = ["/fulf need", "/fulf greed", "/fulf pass"];
+
+    private static void DrawFulfToggle()
     {
+        ImGui.Checkbox("###FulfEnabled", ref LazyLoot.Config.FulfEnabled);
+        ImGui.SameLine();
+        ImGui.TextColored(LazyLoot.Config.FulfEnabled ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
+            LazyLoot.Config.FulfEnabled ? "FULF Enabled".Loc() : "FULF Disabled".Loc());
+        ImGuiComponents.HelpMarker(
+            "Fancy Ultimate Lazy Feature (FULF) is a set and forget feature that will automatically roll on items for you, following the same rules as /lazy need, /lazy greed or /lazy pass, so you don't have to type them. Choose which one with Roll options below.".Loc());
+        if (LazyLoot.Config.RestrictionWeeklyLockoutItems && LazyLoot.Config.WeeklyLockoutDutyActive)
+            ImGui.TextColored(ImGuiColors.DalamudYellow,
+                "Weekly Lockout Duty detected: FULF and /lazy rolls are temporarily disabled until you leave this duty or disable the weekly lockout setting.".Loc());
+
+        ImGui.SetNextItemWidth(NumericFieldWidth);
+
+        if (ImGui.Combo("Roll options".Loc(), ref LazyLoot.Config.FulfRoll, new[] { "Need".Loc(), "Greed".Loc(), "Pass".Loc() }, 3))
+            LazyLoot.Config.Save();
+    }
+
+    private static void DrawCommandHelp()
+    {
+        if (!ImGui.CollapsingHeader($"{"Command help".Loc()}###LazyLootCommandHelp"))
+            return;
+
+        // Both tables share one width so the /lazy and /fulf rows line up.
+        var commandWidth = 0f;
+        foreach (var command in LazyCommands.Concat(FulfCommands))
+            commandWidth = Math.Max(commandWidth, ImGui.CalcTextSize(command).X);
+        commandWidth += ImGui.GetStyle().ItemSpacing.X * 2;
+
         ImGuiEx.LineCentered("FeaturesLabel", () => ImGuiEx.TextUnderlined("LazyLoot Rolling Commands".Loc()));
+        DrawCommandRows(commandWidth, LazyCommands,
+            "Roll need for everything. If impossible, roll greed (or pass if greed is impossible).".Loc(),
+            "Roll greed for everything. If impossible, roll pass.".Loc(),
+            "Pass on things you haven't rolled for yet.".Loc());
+        ImGui.Spacing();
+        ImGuiEx.LineCentered("FulfCommandsLabel", () => ImGuiEx.TextUnderlined("Fancy Ultimate Lazy Feature".Loc()));
+        DrawCommandRows(commandWidth, FulfCommands,
+            "Set FULF to Needing mode, where it will follow the /lazy need rules.".Loc(),
+            "Set FULF to Greeding mode, where it will follow the /lazy greed rules.".Loc(),
+            "Set FULF to Passing mode, where it will follow the /lazy pass rules.".Loc());
+    }
+
+    private static void DrawCommandRows(float commandWidth, string[] commands, params string[] descriptions)
+    {
         ImGui.Columns(2, ImU8String.Empty, false);
-        ImGui.SetColumnWidth(0, 80);
-        ImGui.Text("/lazy need");
-        ImGui.NextColumn();
-        ImGui.Text("Roll need for everything. If impossible, roll greed (or pass if greed is impossible).".Loc());
-        ImGui.NextColumn();
-        ImGui.Text("/lazy greed");
-        ImGui.NextColumn();
-        ImGui.Text("Roll greed for everything. If impossible, roll pass.".Loc());
-        ImGui.NextColumn();
-        ImGui.Text("/lazy pass");
-        ImGui.NextColumn();
-        ImGui.Text("Pass on things you haven't rolled for yet.".Loc());
-        ImGui.NextColumn();
+        ImGui.SetColumnWidth(0, commandWidth);
+        for (var i = 0; i < commands.Length; i++)
+        {
+            ImGui.Text(commands[i]);
+            ImGui.NextColumn();
+            ImGui.Text(descriptions[i]);
+            ImGui.NextColumn();
+        }
+
         ImGui.Columns(1);
     }
 
     private static void DrawRollingDelay()
     {
         ImGuiEx.LineCentered("RollingDelayLabel", () => ImGuiEx.TextUnderlined("Rolling Command Delay".Loc()));
-        ImGui.SetNextItemWidth(100);
+        ImGui.SetNextItemWidth(NumericFieldWidth);
 
         if (ImGui.DragFloatRange2("Rolling delay between items".Loc(), ref LazyLoot.Config.MinRollDelayInSeconds,
                 ref LazyLoot.Config.MaxRollDelayInSeconds, 0.1f))
@@ -996,7 +1041,7 @@ public class ConfigUi : Window, IDisposable
             LazyLoot.Config.ShowDtrEntry ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
             LazyLoot.Config.ShowDtrEntry ? "DTR Enabled".Loc() : "DTR Disabled".Loc()
         );
-        ImGui.TextWrapped("Show/hide LazyLoot in the Dalamud Server Info Bar (DTR).".Loc());
+        ImGuiComponents.HelpMarker("Show/hide LazyLoot in the Dalamud Server Info Bar (DTR).".Loc());
     }
 
     private static void DrawLootButtonsToggle()
@@ -1009,7 +1054,7 @@ public class ConfigUi : Window, IDisposable
             LazyLoot.Config.ShowLootButtons ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
             LazyLoot.Config.ShowLootButtons ? "Buttons Enabled".Loc() : "Buttons Disabled".Loc()
         );
-        ImGui.TextWrapped("Show Need All / Greed All / Pass All buttons just below the game's loot window. They only roll when clicked, exactly like /lazy need, /lazy greed and /lazy pass, including the roll delays and your restrictions.".Loc());
+        ImGuiComponents.HelpMarker("Show Need All / Greed All / Pass All buttons just below the game's loot window. They only roll when clicked, exactly like /lazy need, /lazy greed and /lazy pass, including the roll delays and your restrictions.".Loc());
     }
 
     private static void DrawRollWatchToggle()
@@ -1027,8 +1072,8 @@ public class ConfigUi : Window, IDisposable
             LazyLoot.Config.ShowRollWatch ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
             LazyLoot.Config.ShowRollWatch ? "Roll List Enabled".Loc() : "Roll List Disabled".Loc());
         ImGuiComponents.HelpMarker(
+            "Shown next to the game's loot window while it is open.".Loc() + "\n\n" +
             "For each item still being rolled on, lists who has rolled and who has not been seen rolling yet. The game never announces a pass, so \"not seen rolling\" also includes players who passed. Works whether or not automatic rolling (FULF) is on. /lazy rolls shows it right away.".Loc());
-        ImGui.TextWrapped("Shown next to the game's loot window while it is open.".Loc());
 
         using (ImRaii.Disabled(!LazyLoot.Config.ShowRollWatch))
         {
@@ -1047,40 +1092,9 @@ public class ConfigUi : Window, IDisposable
     {
         ImGuiEx.LineCentered("FULFLabel", () => ImGuiEx.TextUnderlined("Fancy Ultimate Lazy Feature".Loc()));
 
-        ImGui.TextWrapped(
-            "Fancy Ultimate Lazy Feature (FULF) is a set and forget feature that will automatically roll on items for you instead of having to use the commands above.".Loc());
-        ImGui.Separator();
-        ImGui.Columns(2, ImU8String.Empty, false);
-        ImGui.SetColumnWidth(0, 80);
-        ImGui.Text("/fulf need");
-        ImGui.NextColumn();
-        ImGui.Text("Set FULF to Needing mode, where it will follow the /lazy need rules.".Loc());
-        ImGui.NextColumn();
-        ImGui.Text("/fulf greed");
-        ImGui.NextColumn();
-        ImGui.Text("Set FULF to Greeding mode, where it will follow the /lazy greed rules.".Loc());
-        ImGui.NextColumn();
-        ImGui.Text("/fulf pass");
-        ImGui.NextColumn();
-        ImGui.Text("Set FULF to Passing mode, where it will follow the /lazy pass rules.".Loc());
-        ImGui.NextColumn();
-        ImGui.Columns(1);
-        ImGui.Separator();
-        ImGui.Checkbox("###FulfEnabled", ref LazyLoot.Config.FulfEnabled);
-        ImGui.SameLine();
-        ImGui.TextColored(LazyLoot.Config.FulfEnabled ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
-            LazyLoot.Config.FulfEnabled ? "FULF Enabled".Loc() : "FULF Disabled".Loc());
-        if (LazyLoot.Config.RestrictionWeeklyLockoutItems && LazyLoot.Config.WeeklyLockoutDutyActive)
-            ImGui.TextColored(ImGuiColors.DalamudYellow,
-                "Weekly Lockout Duty detected: FULF and /lazy rolls are temporarily disabled until you leave this duty or disable the weekly lockout setting.".Loc());
-
-        ImGui.SetNextItemWidth(100);
-
-        if (ImGui.Combo("Roll options".Loc(), ref LazyLoot.Config.FulfRoll, new[] { "Need".Loc(), "Greed".Loc(), "Pass".Loc() }, 3))
-            LazyLoot.Config.Save();
-
+        var fieldWidth = NumericFieldWidth;
         ImGui.Text("First Roll Delay Range (In seconds)".Loc());
-        ImGui.SetNextItemWidth(100);
+        ImGui.SetNextItemWidth(fieldWidth);
         ImGui.DragFloat("Minimum Delay in seconds. ".Loc(), ref LazyLoot.Config.FulfMinRollDelayInSeconds, 0.1F);
 
         if (LazyLoot.Config.FulfMinRollDelayInSeconds >= LazyLoot.Config.FulfMaxRollDelayInSeconds)
@@ -1088,7 +1102,7 @@ public class ConfigUi : Window, IDisposable
 
         if (LazyLoot.Config.FulfMinRollDelayInSeconds < 1.5f) LazyLoot.Config.FulfMinRollDelayInSeconds = 1.5f;
 
-        ImGui.SetNextItemWidth(100);
+        ImGui.SetNextItemWidth(fieldWidth);
         ImGui.DragFloat("Maximum Delay in seconds. ".Loc(), ref LazyLoot.Config.FulfMaxRollDelayInSeconds, 0.1F);
 
         if (LazyLoot.Config.FulfMaxRollDelayInSeconds <= LazyLoot.Config.FulfMinRollDelayInSeconds)
