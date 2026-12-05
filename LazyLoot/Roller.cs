@@ -544,10 +544,20 @@ internal static class Roller
         return InventoryManager.Instance()->GetInventoryItemCount(itemId);
     }
 
+    private static readonly HashSet<uint> MissingExdItemsLogged = [];
+
     public static unsafe bool IsItemUnlocked(uint itemId)
     {
         var exdItem = ExdModule.GetItemRowById(itemId);
-        return exdItem is null || UIState.Instance()->IsItemActionUnlocked(exdItem) is 1;
+        if (exdItem is null)
+        {
+            // 查不到時當作已解鎖是現行語意（會讓「已解鎖就放棄」放棄它）；先記下來看實機多常發生。
+            if (MissingExdItemsLogged.Add(itemId))
+                Svc.Log.Information($"[LazyLoot] 道具 {itemId} 在遊戲的道具資料裡查不到（ExdModule.GetItemRowById 回 null），依現行規則當作已解鎖");
+            return true;
+        }
+
+        return UIState.Instance()->IsItemActionUnlocked(exdItem) is 1;
     }
 
     public static uint ConvertSealsToIlvl(int sealAmnt)

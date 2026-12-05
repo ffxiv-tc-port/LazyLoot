@@ -643,9 +643,22 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             var row = Svc.Data.GetExcelSheet<LogMessage>().GetRowOrDefault(rowId);
             cache = row is { } r ? new LogMessageRow(r.Text.ExtractText(), (int)r.LogKind.RowId) : null;
             loaded = true;
+            if (cache == null) NotifyLogMessageMissing(rowId);
         }
 
         return cache;
+    }
+
+    // 列不存在＝對應功能從此靜默失效，所以第一次發現時記一行並提示使用者（每列一次）。
+    private static void NotifyLogMessageMissing(uint rowId)
+    {
+        var effect = rowId == CastYourLotMessage
+            ? "自動擲骰（FULF）不會被「請擲骰」觸發"
+            : "偵測不到每週次數限制任務，不會自動暫停擲骰";
+        Svc.Log.Information($"[LazyLoot] LogMessage {rowId} 在遊戲資料裡不存在：{effect}");
+        ChatNotice(rowId == CastYourLotMessage
+            ? "Automatic rolling (FULF) cannot recognise the game's 'cast your lot' message (the game data may have changed), so it will not start by itself. /lazy and the loot window buttons still work.".Loc()
+            : "The weekly lockout duty message is missing from the game data (the game data may have changed), so rolling will not pause by itself in weekly lockout duties.".Loc());
     }
 
     /// <summary>
