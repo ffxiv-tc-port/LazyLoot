@@ -3,6 +3,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using ECommons;
+using ECommons.DalamudServices;
 using ECommons.LanguageHelpers;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using System;
@@ -33,6 +34,7 @@ public unsafe class RollWatchUi : Window
     private int _viewVersion = -1;
     private long _viewAtMs = long.MinValue;
     private int _closedSessionId = -1;
+    private bool _seenOpen = true;
 
     public RollWatchUi(bool docked) : base(docked ? "###LazyLootRollWatchDocked" : "Roll List".Loc() + "###LazyLootRollWatchFloating",
         ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav |
@@ -48,16 +50,30 @@ public unsafe class RollWatchUi : Window
         ShowCloseButton = !docked;
     }
 
-    /// <summary>每幀由外部呼叫：浮動小窗被使用者關掉後，下一輪拾取再打開。</summary>
+    /// <summary>每幀由外部呼叫：浮動小窗被使用者關掉後，這一輪不再出現、下一輪拾取再打開。</summary>
+    /// <remarks>
+    /// 不能靠 OnClose 記「哪一輪被關」：Dalamud 要等下一次 Draw 看到 IsOpen 仍是 false 才呼叫 OnClose，
+    /// 而這裡在兩次 Draw 之間就會把它打開，OnClose 永遠不跑。所以自己比對上一幀與這一幀的 IsOpen。
+    /// </remarks>
     internal void ReopenForNewSession()
     {
+        if (_seenOpen && !IsOpen) MarkClosedThisSession();
         if (!IsOpen && RollWatch.State.SessionId != _closedSessionId) IsOpen = true;
+        _seenOpen = IsOpen;
     }
 
     public override void OnClose()
     {
-        _closedSessionId = RollWatch.State.SessionId;
+        MarkClosedThisSession();
         base.OnClose();
+    }
+
+    private void MarkClosedThisSession()
+    {
+        var session = RollWatch.State.SessionId;
+        if (_closedSessionId == session) return;
+        _closedSessionId = session;
+        Svc.Log.Information($"[LazyLoot] 擲骰名單：本輪浮動名單已關閉（第 {session} 輪），下一輪拾取再出現");
     }
 
     public override bool DrawConditions()
