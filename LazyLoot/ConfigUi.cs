@@ -278,11 +278,15 @@ public class ConfigUi : Window, IDisposable
         if (Changed(ImGui.DragFloatRange2("Rolling delay between items".Loc(), ref LazyLoot.Config.MinRollDelayInSeconds,
                 ref LazyLoot.Config.MaxRollDelayInSeconds, 0.1f)))
         {
-            LazyLoot.Config.MinRollDelayInSeconds = Math.Max(LazyLoot.Config.MinRollDelayInSeconds, 0.5f);
+            // 下限對齊 RollLoot 的 Math.Max(1500, 亂數)：低於 1.5 秒的值本來就沒有作用。
+            LazyLoot.Config.MinRollDelayInSeconds = Math.Max(LazyLoot.Config.MinRollDelayInSeconds, 1.5f);
 
             LazyLoot.Config.MaxRollDelayInSeconds = Math.Max(LazyLoot.Config.MaxRollDelayInSeconds,
                 LazyLoot.Config.MinRollDelayInSeconds + 0.1f);
         }
+
+        ImGuiComponents.HelpMarker(
+            "Each item waits a random time within this range, but never less than 1.5 seconds (the larger of the two is used), so values below 1.5 seconds have no effect.".Loc());
     }
 
     private static void DrawOnlyUntradeableCheckbox(string id, ref bool parentRestriction, ref bool thisRestriction)
