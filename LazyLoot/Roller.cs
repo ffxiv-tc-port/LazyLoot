@@ -407,7 +407,9 @@ internal static class Roller
             }
         }
 
+        // ItemAction 29153 也用在一般裝備箱（ClassJobCategory 0）與其他職業的武具；只有 38（劍術士／騎士）才是這裡要擋的武器套組。
         if (LazyLoot.Config.RestrictionOtherJobItems && lootItem.Value.ItemAction.Value.Type == 29153 &&
+            lootItem.Value.ClassJobCategory.RowId == 38 &&
             Player.Object?.ClassJob.RowId is not (1 or 19))
         {
             DuoLog.Debug(
