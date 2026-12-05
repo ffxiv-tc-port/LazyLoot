@@ -102,6 +102,8 @@ public class ConfigUi : Window, IDisposable
 
             ImGui.EndTabBar();
         }
+
+        FlushPendingSave();
     }
 
     private static IDalamudTextureWrap? GetItemIcon(uint id)
@@ -185,7 +187,24 @@ public class ConfigUi : Window, IDisposable
     public override void OnClose()
     {
         LazyLoot.Config.Save();
+        _savePending = false;
         base.OnClose();
+    }
+
+    private static bool _savePending;
+
+    // 綁到設定的控制項一律經過這裡：改到就記下，拖曳中不寫檔，放開（沒有控制項在作用中）才存一次。
+    private static bool Changed(bool changed)
+    {
+        if (changed) _savePending = true;
+        return changed;
+    }
+
+    private static void FlushPendingSave()
+    {
+        if (!_savePending || ImGui.IsAnyItemActive()) return;
+        _savePending = false;
+        LazyLoot.Config.Save();
     }
 
     /// <summary>Numeric/combo field width, scaled with the font size (16 = Dalamud's stock font size).</summary>
@@ -196,7 +215,7 @@ public class ConfigUi : Window, IDisposable
 
     private static void DrawFulfToggle()
     {
-        ImGui.Checkbox("###FulfEnabled", ref LazyLoot.Config.FulfEnabled);
+        Changed(ImGui.Checkbox("###FulfEnabled", ref LazyLoot.Config.FulfEnabled));
         ImGui.SameLine();
         ImGui.TextColored(LazyLoot.Config.FulfEnabled ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
             LazyLoot.Config.FulfEnabled ? "FULF Enabled".Loc() : "FULF Disabled".Loc());
@@ -256,8 +275,8 @@ public class ConfigUi : Window, IDisposable
         ImGuiEx.LineCentered("RollingDelayLabel", () => ImGuiEx.TextUnderlined("Rolling Command Delay".Loc()));
         ImGui.SetNextItemWidth(NumericFieldWidth);
 
-        if (ImGui.DragFloatRange2("Rolling delay between items".Loc(), ref LazyLoot.Config.MinRollDelayInSeconds,
-                ref LazyLoot.Config.MaxRollDelayInSeconds, 0.1f))
+        if (Changed(ImGui.DragFloatRange2("Rolling delay between items".Loc(), ref LazyLoot.Config.MinRollDelayInSeconds,
+                ref LazyLoot.Config.MaxRollDelayInSeconds, 0.1f)))
         {
             LazyLoot.Config.MinRollDelayInSeconds = Math.Max(LazyLoot.Config.MinRollDelayInSeconds, 0.5f);
 
@@ -271,9 +290,9 @@ public class ConfigUi : Window, IDisposable
         if (!parentRestriction) return;
         ImGui.PushID(id);
         ImGui.Indent(20f);
-        ImGui.Checkbox(
+        Changed(ImGui.Checkbox(
             "Only Untradeables".Loc(),
-            ref thisRestriction);
+            ref thisRestriction));
         ImGui.Unindent(20f);
         ImGui.PopID();
     }
@@ -282,67 +301,67 @@ public class ConfigUi : Window, IDisposable
     {
         ImGui.TextWrapped("Settings in this page will apply to every single item, even if they are tradeable or not.".Loc());
         ImGui.Separator();
-        ImGui.Checkbox("Pass on items with an item level below".Loc(),
-            ref LazyLoot.Config.RestrictionIgnoreItemLevelBelow);
+        Changed(ImGui.Checkbox("Pass on items with an item level below".Loc(),
+            ref LazyLoot.Config.RestrictionIgnoreItemLevelBelow));
         ImGui.SameLine();
         ImGui.SetNextItemWidth(50);
-        ImGui.DragInt("###RestrictionIgnoreItemLevelBelowValue",
-            ref LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue);
+        Changed(ImGui.DragInt("###RestrictionIgnoreItemLevelBelowValue",
+            ref LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue));
         if (LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue < 0)
             LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue = 0;
 
-        Utils.CheckboxTextWrapped(
+        Changed(Utils.CheckboxTextWrapped(
             "Pass on all items already unlocked. (Triple Triad Cards, Orchestrions, Faded Copies, Minions, Mounts, Emotes, Hairstyles)".Loc(),
-            ref LazyLoot.Config.RestrictionIgnoreItemUnlocked);
+            ref LazyLoot.Config.RestrictionIgnoreItemUnlocked));
 
         if (!LazyLoot.Config.RestrictionIgnoreItemUnlocked)
         {
-            ImGui.Checkbox("Pass on unlocked Mounts.".Loc(), ref LazyLoot.Config.RestrictionIgnoreMounts);
+            Changed(ImGui.Checkbox("Pass on unlocked Mounts.".Loc(), ref LazyLoot.Config.RestrictionIgnoreMounts));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionMountsOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreMounts,
                 ref LazyLoot.Config.RestrictionMountsOnlyUntradeables
             );
 
-            ImGui.Checkbox("Pass on unlocked Minions.".Loc(), ref LazyLoot.Config.RestrictionIgnoreMinions);
+            Changed(ImGui.Checkbox("Pass on unlocked Minions.".Loc(), ref LazyLoot.Config.RestrictionIgnoreMinions));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionMinionsOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreMinions,
                 ref LazyLoot.Config.RestrictionMinionsOnlyUntradeables
             );
 
-            ImGui.Checkbox("Pass on unlocked Bardings.".Loc(), ref LazyLoot.Config.RestrictionIgnoreBardings);
+            Changed(ImGui.Checkbox("Pass on unlocked Bardings.".Loc(), ref LazyLoot.Config.RestrictionIgnoreBardings));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionBardingsOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreBardings,
                 ref LazyLoot.Config.RestrictionBardingsOnlyUntradeables
             );
 
-            ImGui.Checkbox("Pass on unlocked Triple Triad cards.".Loc(),
-                ref LazyLoot.Config.RestrictionIgnoreTripleTriadCards);
+            Changed(ImGui.Checkbox("Pass on unlocked Triple Triad cards.".Loc(),
+                ref LazyLoot.Config.RestrictionIgnoreTripleTriadCards));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionTripleTriadCardsOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreTripleTriadCards,
                 ref LazyLoot.Config.RestrictionTripleTriadCardsOnlyUntradeables
             );
 
-            ImGui.Checkbox("Pass on unlocked Emotes and Hairstyle.".Loc(),
-                ref LazyLoot.Config.RestrictionIgnoreEmoteHairstyle);
+            Changed(ImGui.Checkbox("Pass on unlocked Emotes and Hairstyle.".Loc(),
+                ref LazyLoot.Config.RestrictionIgnoreEmoteHairstyle));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionEmoteHairstyleOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreEmoteHairstyle,
                 ref LazyLoot.Config.RestrictionEmoteHairstyleOnlyUntradeables
             );
 
-            ImGui.Checkbox("Pass on unlocked Orchestrion Rolls.".Loc(),
-                ref LazyLoot.Config.RestrictionIgnoreOrchestrionRolls);
+            Changed(ImGui.Checkbox("Pass on unlocked Orchestrion Rolls.".Loc(),
+                ref LazyLoot.Config.RestrictionIgnoreOrchestrionRolls));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionOrchestrionRollsOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreOrchestrionRolls,
                 ref LazyLoot.Config.RestrictionOrchestrionRollsOnlyUntradeables
             );
 
-            ImGui.Checkbox("Pass on unlocked Faded Copies.".Loc(), ref LazyLoot.Config.RestrictionIgnoreFadedCopy);
+            Changed(ImGui.Checkbox("Pass on unlocked Faded Copies.".Loc(), ref LazyLoot.Config.RestrictionIgnoreFadedCopy));
             DrawOnlyUntradeableCheckbox(
                 "RestrictionFadedCopyOnlyUntradeables",
                 ref LazyLoot.Config.RestrictionIgnoreFadedCopy,
@@ -356,55 +375,55 @@ public class ConfigUi : Window, IDisposable
             ref LazyLoot.Config.RestrictionAllUnlockablesOnlyUntradeables
         );
 
-        ImGui.Checkbox("Pass on items I can't use with current job.".Loc(),
-            ref LazyLoot.Config.RestrictionOtherJobItems);
+        Changed(ImGui.Checkbox("Pass on items I can't use with current job.".Loc(),
+            ref LazyLoot.Config.RestrictionOtherJobItems));
 
-        ImGui.Checkbox("Don't roll on items or duties with a weekly lockout.".Loc(),
-            ref LazyLoot.Config.RestrictionWeeklyLockoutItems);
+        Changed(ImGui.Checkbox("Don't roll on items or duties with a weekly lockout.".Loc(),
+            ref LazyLoot.Config.RestrictionWeeklyLockoutItems));
 
-        ImGui.Checkbox("###RestrictionWeeklyLockoutItems", ref LazyLoot.Config.RestrictionLootLowerThanJobIlvl);
+        Changed(ImGui.Checkbox("###RestrictionWeeklyLockoutItems", ref LazyLoot.Config.RestrictionLootLowerThanJobIlvl));
         ImGui.SameLine();
         ImGui.Text("Roll".Loc());
         ImGui.SameLine();
         ImGui.SetNextItemWidth(80);
-        ImGui.Combo("###RestrictionLootLowerThanJobIlvlRollState",
-            ref LazyLoot.Config.RestrictionLootLowerThanJobIlvlRollState, new[] { "Greed".Loc(), "Pass".Loc() }, 2);
+        Changed(ImGui.Combo("###RestrictionLootLowerThanJobIlvlRollState",
+            ref LazyLoot.Config.RestrictionLootLowerThanJobIlvlRollState, new[] { "Greed".Loc(), "Pass".Loc() }, 2));
         ImGui.SameLine();
         ImGui.Text("on items that are".Loc());
         ImGui.SetNextItemWidth(50);
         ImGui.SameLine();
-        ImGui.DragInt("###RestrictionLootLowerThanJobIlvlTreshold",
-            ref LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold);
+        Changed(ImGui.DragInt("###RestrictionLootLowerThanJobIlvlTreshold",
+            ref LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold));
         if (LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold < 0)
             LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold = 0;
         ImGui.SameLine();
         ImGui.Text("item levels lower than your current job item level (\u2605 ??).".Loc(Utils.GetPlayerIlevel()));
         ImGuiComponents.HelpMarker("This setting will only apply to gear you can need on.".Loc());
 
-        ImGui.Checkbox("###RestrictionLootIsJobUpgrade", ref LazyLoot.Config.RestrictionLootIsJobUpgrade);
+        Changed(ImGui.Checkbox("###RestrictionLootIsJobUpgrade", ref LazyLoot.Config.RestrictionLootIsJobUpgrade));
         ImGui.SameLine();
         ImGui.Text("Roll".Loc());
         ImGui.SameLine();
         ImGui.SetNextItemWidth(80);
-        ImGui.Combo("###RestrictionLootIsJobUpgradeRollState",
+        Changed(ImGui.Combo("###RestrictionLootIsJobUpgradeRollState",
             ref LazyLoot.Config.RestrictionLootIsJobUpgradeRollState,
-            new[] { "Greed".Loc(), "Pass".Loc() }, 2);
+            new[] { "Greed".Loc(), "Pass".Loc() }, 2));
         ImGui.SameLine();
         ImGui.Text("on items if the current equipped item of the same type has a higher item level.".Loc());
         ImGuiComponents.HelpMarker("This setting will only apply to gear you can need on.".Loc());
 
-        ImGui.Checkbox("###RestrictionSeals", ref LazyLoot.Config.RestrictionSeals);
+        Changed(ImGui.Checkbox("###RestrictionSeals", ref LazyLoot.Config.RestrictionSeals));
         ImGui.SameLine();
         ImGui.Text("Pass on items with an expert delivery seal value of less than".Loc());
         ImGui.SameLine();
         ImGui.SetNextItemWidth(100);
-        ImGui.DragInt("###RestrictionSealsAmnt", ref LazyLoot.Config.RestrictionSealsAmnt);
+        Changed(ImGui.DragInt("###RestrictionSealsAmnt", ref LazyLoot.Config.RestrictionSealsAmnt));
         ImGui.SameLine();
         ImGui.Text(SealIlvlLabel(LazyLoot.Config.RestrictionSealsAmnt));
         ImGuiComponents.HelpMarker(
             "This setting will only apply to gear able to be turned in for expert delivery.".Loc());
 
-        ImGui.Checkbox("###NeverPassGlam", ref LazyLoot.Config.NeverPassGlam);
+        Changed(ImGui.Checkbox("###NeverPassGlam", ref LazyLoot.Config.NeverPassGlam));
         ImGui.SameLine();
         ImGui.TextWrapped("Never pass on glamour items (Items that have an item and iLvl of 1)".Loc());
     }
@@ -1035,22 +1054,22 @@ public class ConfigUi : Window, IDisposable
     private void DrawChatAndToast()
     {
         ImGuiEx.LineCentered("ChatInfoLabel", () => ImGuiEx.TextUnderlined("Roll Result Information".Loc()));
-        ImGui.Checkbox("Display roll information in chat.".Loc(), ref LazyLoot.Config.EnableChatLogMessage);
+        Changed(ImGui.Checkbox("Display roll information in chat.".Loc(), ref LazyLoot.Config.EnableChatLogMessage));
         ImGui.Spacing();
         ImGuiEx.LineCentered("ToastLabel", () => ImGuiEx.TextUnderlined("Display as Toasts".Loc()));
         ImGuiComponents.HelpMarker("Show your roll information as a pop-up toast, using the various styles below.".Loc());
-        ImGui.Checkbox("Quest".Loc(), ref LazyLoot.Config.EnableQuestToast);
+        Changed(ImGui.Checkbox("Quest".Loc(), ref LazyLoot.Config.EnableQuestToast));
         ImGui.SameLine();
-        ImGui.Checkbox("Normal".Loc(), ref LazyLoot.Config.EnableNormalToast);
+        Changed(ImGui.Checkbox("Normal".Loc(), ref LazyLoot.Config.EnableNormalToast));
         ImGui.SameLine();
-        ImGui.Checkbox("Error".Loc(), ref LazyLoot.Config.EnableErrorToast);
+        Changed(ImGui.Checkbox("Error".Loc(), ref LazyLoot.Config.EnableErrorToast));
     }
 
     private static void DrawDtrToggle()
     {
         ImGui.Spacing();
         ImGui.Text("Server Info Bar (DTR)".Loc());
-        ImGui.Checkbox("###LazyLootDtrEnabled", ref LazyLoot.Config.ShowDtrEntry);
+        Changed(ImGui.Checkbox("###LazyLootDtrEnabled", ref LazyLoot.Config.ShowDtrEntry));
         ImGui.SameLine();
         ImGui.TextColored(
             LazyLoot.Config.ShowDtrEntry ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
@@ -1063,7 +1082,7 @@ public class ConfigUi : Window, IDisposable
     {
         ImGui.Spacing();
         ImGui.Text("Loot Window Buttons".Loc());
-        ImGui.Checkbox("###LazyLootLootButtonsEnabled", ref LazyLoot.Config.ShowLootButtons);
+        Changed(ImGui.Checkbox("###LazyLootLootButtonsEnabled", ref LazyLoot.Config.ShowLootButtons));
         ImGui.SameLine();
         ImGui.TextColored(
             LazyLoot.Config.ShowLootButtons ? ImGuiColors.HealerGreen : ImGuiColors.DalamudRed,
@@ -1110,7 +1129,7 @@ public class ConfigUi : Window, IDisposable
         var fieldWidth = NumericFieldWidth;
         ImGui.Text("First Roll Delay Range (In seconds)".Loc());
         ImGui.SetNextItemWidth(fieldWidth);
-        ImGui.DragFloat("Minimum Delay in seconds. ".Loc(), ref LazyLoot.Config.FulfMinRollDelayInSeconds, 0.1F);
+        Changed(ImGui.DragFloat("Minimum Delay in seconds. ".Loc(), ref LazyLoot.Config.FulfMinRollDelayInSeconds, 0.1F));
 
         if (LazyLoot.Config.FulfMinRollDelayInSeconds >= LazyLoot.Config.FulfMaxRollDelayInSeconds)
             LazyLoot.Config.FulfMinRollDelayInSeconds = LazyLoot.Config.FulfMaxRollDelayInSeconds - 0.1f;
@@ -1118,7 +1137,7 @@ public class ConfigUi : Window, IDisposable
         if (LazyLoot.Config.FulfMinRollDelayInSeconds < 1.5f) LazyLoot.Config.FulfMinRollDelayInSeconds = 1.5f;
 
         ImGui.SetNextItemWidth(fieldWidth);
-        ImGui.DragFloat("Maximum Delay in seconds. ".Loc(), ref LazyLoot.Config.FulfMaxRollDelayInSeconds, 0.1F);
+        Changed(ImGui.DragFloat("Maximum Delay in seconds. ".Loc(), ref LazyLoot.Config.FulfMaxRollDelayInSeconds, 0.1F));
 
         if (LazyLoot.Config.FulfMaxRollDelayInSeconds <= LazyLoot.Config.FulfMinRollDelayInSeconds)
             LazyLoot.Config.FulfMaxRollDelayInSeconds = LazyLoot.Config.FulfMinRollDelayInSeconds + 0.1f;

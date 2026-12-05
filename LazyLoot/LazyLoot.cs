@@ -372,8 +372,10 @@ public class LazyLoot : IDalamudPlugin, IDisposable
                 break;
             default:
                 ChatNotice("/fulf: unknown option '??'. Use /fulf [on|off] or /fulf need | greed | pass; /fulf alone turns automatic rolling on or off.".Loc(CommandArgs.FirstWord(arguments)));
-                break;
+                return;
         }
+
+        Config.Save();
     }
 
     private void RollingCommand(string command, string arguments)
