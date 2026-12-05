@@ -46,6 +46,10 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     static RollResult _rollOption = RollResult.UnAwarded;
     private static readonly RollTally Tally = new();
     private static bool _rollFunctionMissingNotified;
+    private static bool _weeklyPauseFulfNotified;
+
+    /// <summary>每週限制任務暫停中：自動擲骰、/lazy 與拾取視窗按鈕一律不排入擲骰。</summary>
+    internal static bool WeeklyPauseActive => Config is { RestrictionWeeklyLockoutItems: true, WeeklyLockoutDutyActive: true };
 
     private const uint CastYourLotMessage = 5194;
     private const uint WeeklyLockoutMessage = 4234;
@@ -363,6 +367,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         var res = GetResult(arguments);
         if (res.HasValue)
         {
+            if (RejectWhileWeeklyPaused()) return;
             _rollOption = RollArray[res.Value % 3];
         }
     }
@@ -370,8 +375,20 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     /// <summary>Queues a roll on the current loot, same as /lazy need | greed | pass. Framework thread only.</summary>
     internal static void SetRollOption(RollResult result)
     {
+        if (RejectWhileWeeklyPaused()) return;
         _rollOption = result;
     }
+
+    // 使用者親手下的擲骰（指令、按鈕）每次都回一行，讓他知道為什麼沒動。
+    private static bool RejectWhileWeeklyPaused()
+    {
+        if (!WeeklyPauseActive) return false;
+        ChatNotice(WeeklyPauseNotice);
+        return true;
+    }
+
+    private static string WeeklyPauseNotice
+        => "Rolling is paused in this weekly lockout duty, so this roll was ignored. Leave the duty or turn off the weekly lockout setting to roll again.".Loc();
 
     private static int? GetResult(string str)
     {
@@ -407,7 +424,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         // ⚠️ 這幾個字刻意寫死中文而不走 .Loc()：這個 fork 在建構式裡固定
         //    Localization.Init("ChineseTraditional") 且沒有語言選單，
         //    寫死才能在同一行看出「哪個字對哪個狀態」——對錯會害使用者骰錯東西。
-        var isWeeklyLockedDutyActive = Config is { RestrictionWeeklyLockoutItems: true, WeeklyLockoutDutyActive: true };
+        var isWeeklyLockedDutyActive = WeeklyPauseActive;
 
         // 資訊列的兩段文字只由這三個值決定；每幀重建會配置數段字串與 SeString，Dalamud 端也得每幀重新編碼比對，
         // 所以沒變就不再設定（節點重建或重新顯示時 Dalamud 會用保存的 Text 自己重寫）。
@@ -480,7 +497,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
                     NotifyRollFunctionMissing();
                     break;
                 default:
-                    ShowResult(Tally.Need, Tally.Greed, Tally.Pass);
+                    if (Tally.Total > 0) ShowResult(Tally.Need, Tally.Greed, Tally.Pass);
                     break;
             }
 
@@ -491,6 +508,14 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             Svc.Log.Error(ex, "Something Wrong with rolling!");
             Roller.SkipCurrentAfterError();
         }
+    }
+
+    // 暫停的進入與解除都清掉待擲選項：暫停前排的不在任務內補擲，暫停中排的（理論上已被擋）不在解除後補擲。
+    private static void CancelQueuedRoll(string reason)
+    {
+        if (_rollOption == RollResult.UnAwarded) return;
+        Svc.Log.Information($"[LazyLoot] {reason}：已取消待擲的 {_rollOption}（本輪已擲 {Tally.Total} 件）");
+        EndRound();
     }
 
     // 清掉進行中的這一輪（待擲選項、件數、跳過的格子）；不動任何設定。
@@ -558,15 +583,17 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         //    所以「等級關著就免費」不成立。共用「擲骰診斷記錄」這個開關，要調查時一起開。
         if (Config.RollDiagnosticsLogging)
             Svc.Log.Debug($"{type} {message}");
-        if (!Config.FulfEnabled) return;
+        // 週限偵測不受自動擲骰開關影響：FULF 關著時 /lazy 與按鈕也要被暫停擋住。
+        var watchWeekly = Config is { RestrictionWeeklyLockoutItems: true, WeeklyLockoutDutyActive: false };
+        if (!Config.FulfEnabled && !watchWeekly) return;
 
         // 遊戲送 LogMessage 列時以該列的 LogKind 當聊天型別低 7 位（擲骰提示實測原始型別 2105＝0x800|57）
         // ⇒ 型別對不上的訊息不可能是這兩句，不必整則編碼。LogKind 從表讀、不寫死，比對前必須先遮罩。
         var logKind = (int)type & LogKindMask;
         var castYourLot = LoadLogMessage(CastYourLotMessage, ref _castYourLotRow, ref _castYourLotRowLoaded);
         var weeklyLockout = LoadLogMessage(WeeklyLockoutMessage, ref _weeklyLockoutRow, ref _weeklyLockoutRowLoaded);
-        var maybeCastYourLot = castYourLot?.LogKind == logKind;
-        var maybeWeeklyLockout = weeklyLockout?.LogKind == logKind;
+        var maybeCastYourLot = Config.FulfEnabled && castYourLot?.LogKind == logKind;
+        var maybeWeeklyLockout = watchWeekly && weeklyLockout?.LogKind == logKind;
         if (!maybeCastYourLot && !maybeWeeklyLockout) return;
 
         // 🔴 兩端剝 SeString 的實作必須是同一套。右邊是 Lumina 的 ReadOnlySeString,
@@ -579,6 +606,13 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         if (maybeWeeklyLockout && CheckAndUpdateWeeklyLockoutDutyFlag(messageText)) return;
         // if not Cast your lot, then just ignore
         if (!maybeCastYourLot || messageText != castYourLot!.Value.Text) return;
+        if (WeeklyPauseActive)
+        {
+            if (!_weeklyPauseFulfNotified) ChatNotice(WeeklyPauseNotice);
+            _weeklyPauseFulfNotified = true;
+            return;
+        }
+
         _nextRollTime = DateTime.Now.AddMilliseconds(new Random()
             .Next((int)(Config.FulfMinRollDelayInSeconds * 1000),
                 (int)(Config.FulfMaxRollDelayInSeconds * 1000)));
@@ -623,6 +657,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         Config.WeeklyLockoutDutyActive = true;
         Config.WeeklyLockoutDutyTerritoryId = (ushort)Svc.ClientState.TerritoryType; //Casting this as to not fuck with configs
         Config.Save();
+        _weeklyPauseFulfNotified = false;
+        CancelQueuedRoll("進入每週限制任務，擲骰暫停");
         DuoLog.Debug("Weekly lockout duty detected! Rolling is temporarily suspended.");
 
         return true;
@@ -662,6 +698,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         Config.WeeklyLockoutDutyActive = false;
         Config.WeeklyLockoutDutyTerritoryId = 0;
         Config.Save();
+        CancelQueuedRoll("每週限制任務暫停解除");
         DuoLog.Debug("Weekly lockout duty suspension cleared.");
     }
 
