@@ -144,7 +144,7 @@ public unsafe class RollWatchUi : Window
         if (_docked)
             ImGui.SetNextWindowPos(_position, ImGuiCond.Always, _pivot);
         else
-            ImGui.SetNextWindowPos(ImGuiHelpers.MainViewport.Pos + new Vector2(100, 200), ImGuiCond.FirstUseEver);
+            ImGui.SetNextWindowPos(ImGuiHelpers.MainViewport.Pos + new Vector2(Utils.Px(100), Utils.Px(200)), ImGuiCond.FirstUseEver);
         base.PreDraw();
     }
 

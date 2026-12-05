@@ -15,6 +15,9 @@ internal static class Utils
 {
     private static readonly Dictionary<string, object> States = new();
 
+    /// <summary>以 Dalamud 出廠字級 16 寫的像素值，換算成目前字級（GetFontSize 已含 GlobalScale，不要再乘）。</summary>
+    public static float Px(float px) => px * ImGui.GetFontSize() / 16f;
+
     public static unsafe int GetPlayerIlevel()
     {
         return UIState.Instance()->CurrentItemLevel;
@@ -127,7 +130,7 @@ internal static class Utils
         if (!string.IsNullOrEmpty(popupTitle))
         {
             ImGuiEx.TextCentered(popupTitle);
-            ImGui.Dummy(new Vector2(0, 4));
+            ImGui.Dummy(new Vector2(0, Px(4)));
         }
 
         // 只在搜尋字串變了（或剛打開）才重查：Item 表約五萬列，逐列比對名字不能每 0.1 秒做一次。
@@ -141,11 +144,12 @@ internal static class Utils
                 .Take(maxResults)
                 .ToList();
             state.CachedWidest = state.CachedResults.Count == 0
-                ? 200f
+                ? 0f
                 : state.CachedResults.Max(x => ImGui.CalcTextSize(getItemLabel(x)).X);
         }
 
-        var width = MathF.Max(minWidth, state.CachedWidest + 30f);
+        var widest = state.CachedWidest > 0 ? state.CachedWidest : Px(200f);
+        var width = MathF.Max(Px(minWidth), widest + Px(30f));
         ImGui.SetNextItemWidth(width);
 
         if (state.FocusOnOpen)
@@ -155,11 +159,11 @@ internal static class Utils
         }
         
         ImGui.InputText("##popupListSearch", ref state.Query, inputMaxLength);
-        ImGui.Dummy(new Vector2(0, 4));
+        ImGui.Dummy(new Vector2(0, Px(4)));
 
-        var childSize = listSize ?? new Vector2(width, 200);
+        var childSize = listSize ?? new Vector2(width, Px(200));
         var style = ImGui.GetStyle();
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, style.ItemSpacing with { Y = 6f });
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, style.ItemSpacing with { Y = Px(6f) });
         try
         {
             // BeginChild 不論回傳值都要配一次 EndChild。
@@ -205,7 +209,7 @@ internal static class Utils
     private sealed class PopupListState<T>
     {
         public List<T> CachedResults = [];
-        public float CachedWidest = 200f;
+        public float CachedWidest;
         public string? LastQuery;
         public bool FocusOnOpen;
         public double LastSearchTime;

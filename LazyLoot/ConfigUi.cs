@@ -3,6 +3,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using ECommons;
@@ -41,7 +42,7 @@ public class ConfigUi : Window, IDisposable
     {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(400, 200),
+            MinimumSize = MinimumWindowSize,
             MaximumSize = new Vector2(99999, 99999)
         };
         _windowSystem.AddWindow(this);
@@ -185,6 +186,20 @@ public class ConfigUi : Window, IDisposable
             "Writes every roll-related chat message into the Dalamud log, for investigating why LazyLoot did or did not roll. This is very noisy - it logs one line for every system message - so leave it off unless a developer asks for it. Can also be toggled with /lazy diag [on|off].".Loc());
     }
 
+    private static readonly Vector2 MinimumWindowSize = new(400, 200);
+
+    public override void PreDraw()
+    {
+        // Dalamud 把 SizeConstraints 乘上 GlobalScale；字放大設在字型上時 GlobalScale 仍是 1，所以補上字級相對於它的倍率。
+        var fontFactor = Utils.Px(1f) / ImGuiHelpers.GlobalScale;
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = MinimumWindowSize * fontFactor,
+            MaximumSize = new Vector2(99999, 99999),
+        };
+        base.PreDraw();
+    }
+
     public override void OnClose()
     {
         LazyLoot.Config.Save();
@@ -209,7 +224,7 @@ public class ConfigUi : Window, IDisposable
     }
 
     /// <summary>Numeric/combo field width, scaled with the font size (16 = Dalamud's stock font size).</summary>
-    private static float NumericFieldWidth => 100 * ImGui.GetFontSize() / 16f;
+    private static float NumericFieldWidth => Utils.Px(100);
 
     private static readonly string[] LazyCommands = ["/lazy need", "/lazy greed", "/lazy pass"];
     private static readonly string[] FulfCommands = ["/fulf need", "/fulf greed", "/fulf pass"];
@@ -294,11 +309,11 @@ public class ConfigUi : Window, IDisposable
     {
         if (!parentRestriction) return;
         ImGui.PushID(id);
-        ImGui.Indent(20f);
+        ImGui.Indent(Utils.Px(20f));
         Changed(ImGui.Checkbox(
             "Only Untradeables".Loc(),
             ref thisRestriction));
-        ImGui.Unindent(20f);
+        ImGui.Unindent(Utils.Px(20f));
         ImGui.PopID();
     }
 
@@ -309,7 +324,7 @@ public class ConfigUi : Window, IDisposable
         Changed(ImGui.Checkbox("Pass on items with an item level below".Loc(),
             ref LazyLoot.Config.RestrictionIgnoreItemLevelBelow));
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(50);
+        ImGui.SetNextItemWidth(Utils.Px(50));
         Changed(ImGui.DragInt("###RestrictionIgnoreItemLevelBelowValue",
             ref LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue));
         if (LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue < 0)
@@ -390,12 +405,12 @@ public class ConfigUi : Window, IDisposable
         ImGui.SameLine();
         ImGui.Text("Roll".Loc());
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(80);
+        ImGui.SetNextItemWidth(Utils.Px(80));
         Changed(ImGui.Combo("###RestrictionLootLowerThanJobIlvlRollState",
             ref LazyLoot.Config.RestrictionLootLowerThanJobIlvlRollState, new[] { "Greed".Loc(), "Pass".Loc() }, 2));
         ImGui.SameLine();
         ImGui.Text("on items that are".Loc());
-        ImGui.SetNextItemWidth(50);
+        ImGui.SetNextItemWidth(Utils.Px(50));
         ImGui.SameLine();
         Changed(ImGui.DragInt("###RestrictionLootLowerThanJobIlvlTreshold",
             ref LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold));
@@ -409,7 +424,7 @@ public class ConfigUi : Window, IDisposable
         ImGui.SameLine();
         ImGui.Text("Roll".Loc());
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(80);
+        ImGui.SetNextItemWidth(Utils.Px(80));
         Changed(ImGui.Combo("###RestrictionLootIsJobUpgradeRollState",
             ref LazyLoot.Config.RestrictionLootIsJobUpgradeRollState,
             new[] { "Greed".Loc(), "Pass".Loc() }, 2));
@@ -421,7 +436,7 @@ public class ConfigUi : Window, IDisposable
         ImGui.SameLine();
         ImGui.Text("Pass on items with an expert delivery seal value of less than".Loc());
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(100);
+        ImGui.SetNextItemWidth(Utils.Px(100));
         Changed(ImGui.DragInt("###RestrictionSealsAmnt", ref LazyLoot.Config.RestrictionSealsAmnt));
         ImGui.SameLine();
         ImGui.Text(SealIlvlLabel(LazyLoot.Config.RestrictionSealsAmnt));
@@ -498,7 +513,7 @@ public class ConfigUi : Window, IDisposable
 
     private static void DrawUserRestrictionItems()
     {
-        ImGui.Dummy(new Vector2(0, 6));
+        ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         ImGuiEx.LineCentered("ItemRestrictionWarning",
             () =>
             {
@@ -506,17 +521,17 @@ public class ConfigUi : Window, IDisposable
                 ImGui.TextWrapped("These rules override every other restriction setting, including skipping items with a weekly lockout. Rolling still pauses inside a weekly lockout duty.".Loc());
                 ImGui.PopStyleColor();
             });
-        ImGui.Dummy(new Vector2(0, 6));
+        ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         ImGui.Separator();
-        ImGui.Dummy(new Vector2(0, 6));
+        ImGui.Dummy(new Vector2(0, Utils.Px(6)));
 
         var items = LazyLoot.Config.Restrictions.Items;
 
         if (items.Count == 0)
         {
-            ImGui.Dummy(new Vector2(0, 6));
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12));
-            if (ImGui.BeginChild("##UserRestrictionEmptyState", new Vector2(-1, 60), true,
+            ImGui.Dummy(new Vector2(0, Utils.Px(6)));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(Utils.Px(14), Utils.Px(12)));
+            if (ImGui.BeginChild("##UserRestrictionEmptyState", new Vector2(-1, Utils.Px(60)), true,
                     ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
             {
                 ImGuiEx.TextCentered("No items added.".Loc());
@@ -525,20 +540,20 @@ public class ConfigUi : Window, IDisposable
             ImGui.EndChild();
 
             ImGui.PopStyleVar();
-            ImGui.Dummy(new Vector2(0, 6));
+            ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         }
         else
         {
             if (ImGui.BeginTable("UserRestrictionItemsTable", 8, ImGuiTableFlags.Borders))
             {
-                ImGui.TableSetupColumn("Enabled".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Icon".Loc(), ImGuiTableColumnFlags.WidthFixed, 32f);
+                ImGui.TableSetupColumn("Enabled".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Icon".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(32f));
                 ImGui.TableSetupColumn("Name".Loc(), ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Need".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Greed".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Pass".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Nothing".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 60f);
+                ImGui.TableSetupColumn("Need".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Greed".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Pass".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Nothing".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, Utils.Px(60f));
                 ImGui.TableHeadersRow();
 
                 for (var i = 0; i < items.Count; i++)
@@ -562,7 +577,7 @@ public class ConfigUi : Window, IDisposable
 
                     var icon = itemKnown ? GetItemIcon(restrictedItem.Icon) : null;
                     if (icon != null)
-                        ImGui.Image(icon.Handle, new Vector2(24, 24));
+                        ImGui.Image(icon.Handle, new Vector2(Utils.Px(24), Utils.Px(24)));
                     else
                         ImGui.Text(itemKnown ? "-" : "?");
 
@@ -625,8 +640,8 @@ public class ConfigUi : Window, IDisposable
             }
         }
 
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(2, 0));
-        if (ImGui.Button("Export".Loc(), new Vector2(60, 0)))
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(Utils.Px(2), 0));
+        if (ImGui.Button("Export".Loc(), new Vector2(Utils.Px(60), 0)))
         {
             var json = System.Text.Json.JsonSerializer.Serialize(LazyLoot.Config.Restrictions.Items);
             ImGui.SetClipboardText(json);
@@ -634,7 +649,7 @@ public class ConfigUi : Window, IDisposable
         }
 
         ImGui.SameLine();
-        if (ImGui.Button("Import".Loc(), new Vector2(60, 0)))
+        if (ImGui.Button("Import".Loc(), new Vector2(Utils.Px(60), 0)))
         {
             try
             {
@@ -679,7 +694,7 @@ public class ConfigUi : Window, IDisposable
                 var icon = GetItemIcon(item.Icon);
                 if (icon != null)
                 {
-                    ImGui.Image(icon.Handle, new Vector2(16, 16));
+                    ImGui.Image(icon.Handle, new Vector2(Utils.Px(16), Utils.Px(16)));
                     ImGui.SameLine();
                 }
                 if (ImGui.IsItemHovered())
@@ -712,7 +727,7 @@ public class ConfigUi : Window, IDisposable
             ImGui.Text("Are you sure you want to replace your current item restrictions configuration?".Loc());
             ImGuiEx.LineCentered(() => ImGuiEx.TextUnderlined("This action cannot be undone.".Loc()));
             ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(40 / 255f, 167 / 255f, 69 / 255f, 1.0f));
-            if (ImGui.Button("YES".Loc(), new Vector2(100f, 0)))
+            if (ImGui.Button("YES".Loc(), new Vector2(Utils.Px(100f), 0)))
             {
                 if (_importedRestrictions != null)
                 {
@@ -791,7 +806,7 @@ public class ConfigUi : Window, IDisposable
     private static void DrawUserRestrictionDuties()
     {
         
-        ImGui.Dummy(new Vector2(0, 6));
+        ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         ImGuiEx.LineCentered("DutyRestrictionWarning",
             () =>
             {
@@ -799,17 +814,17 @@ public class ConfigUi : Window, IDisposable
                 ImGui.TextWrapped("These rules override the main restriction settings, but is overriden by the item restriction settings if they happen to collide.".Loc());
                 ImGui.PopStyleColor();
             });
-        ImGui.Dummy(new Vector2(0, 6));
+        ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         ImGui.Separator();
-        ImGui.Dummy(new Vector2(0, 6));
+        ImGui.Dummy(new Vector2(0, Utils.Px(6)));
 
         var duties = LazyLoot.Config.Restrictions.Duties;
 
         if (duties.Count == 0)
         {
-            ImGui.Dummy(new Vector2(0, 6));
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12));
-            if (ImGui.BeginChild("##UserRestrictionDutyEmptyState", new Vector2(-1, 60), true,
+            ImGui.Dummy(new Vector2(0, Utils.Px(6)));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(Utils.Px(14), Utils.Px(12)));
+            if (ImGui.BeginChild("##UserRestrictionDutyEmptyState", new Vector2(-1, Utils.Px(60)), true,
                     ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
             {
                 ImGuiEx.TextCentered("No duties added.".Loc());
@@ -818,20 +833,20 @@ public class ConfigUi : Window, IDisposable
             ImGui.EndChild();
 
             ImGui.PopStyleVar();
-            ImGui.Dummy(new Vector2(0, 6));
+            ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         }
         else
         {
             if (ImGui.BeginTable("UserRestrictionDutiesTable", 8, ImGuiTableFlags.Borders))
             {
-                ImGui.TableSetupColumn("Enabled".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Type".Loc(), ImGuiTableColumnFlags.WidthFixed, 32f);
+                ImGui.TableSetupColumn("Enabled".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Type".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(32f));
                 ImGui.TableSetupColumn("Name".Loc(), ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Need".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Greed".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Pass".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("Nothing".Loc(), ImGuiTableColumnFlags.WidthFixed, 50f);
-                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 60f);
+                ImGui.TableSetupColumn("Need".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Greed".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Pass".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("Nothing".Loc(), ImGuiTableColumnFlags.WidthFixed, Utils.Px(50f));
+                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, Utils.Px(60f));
                 ImGui.TableHeadersRow();
 
                 for (var i = 0; i < duties.Count; i++)
@@ -855,7 +870,7 @@ public class ConfigUi : Window, IDisposable
 
                     if (dutyKnown)
                     {
-                        ImGui.Image(GetDutyIcon(restrictedDuty), new Vector2(24, 24));
+                        ImGui.Image(GetDutyIcon(restrictedDuty), new Vector2(Utils.Px(24), Utils.Px(24)));
                         if (ImGui.IsItemHovered())
                             ImGui.SetTooltip(GetDutyTypeName(restrictedDuty));
                     }
@@ -923,8 +938,8 @@ public class ConfigUi : Window, IDisposable
             }
         }
 
-        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(2, 0));
-        if (ImGui.Button("Export".Loc(), new Vector2(60, 0)))
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(Utils.Px(2), 0));
+        if (ImGui.Button("Export".Loc(), new Vector2(Utils.Px(60), 0)))
         {
             var json = System.Text.Json.JsonSerializer.Serialize(LazyLoot.Config.Restrictions.Duties);
             ImGui.SetClipboardText(json);
@@ -932,7 +947,7 @@ public class ConfigUi : Window, IDisposable
         }
 
         ImGui.SameLine();
-        if (ImGui.Button("Import".Loc(), new Vector2(60, 0)))
+        if (ImGui.Button("Import".Loc(), new Vector2(Utils.Px(60), 0)))
         {
             try
             {
@@ -973,7 +988,7 @@ public class ConfigUi : Window, IDisposable
             getItemLabel: duty => $" {duty.Name} (ID: {duty.RowId})",
             renderItem: duty =>
             {
-                ImGui.Image(GetDutyIcon(duty), new Vector2(16, 16));
+                ImGui.Image(GetDutyIcon(duty), new Vector2(Utils.Px(16), Utils.Px(16)));
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(duty.Name.ToString());
                 ImGui.SameLine();
@@ -1003,7 +1018,7 @@ public class ConfigUi : Window, IDisposable
             ImGui.Text("Are you sure you want to replace your current duty restrictions configuration?".Loc());
             ImGuiEx.LineCentered(() => ImGuiEx.TextUnderlined("This action cannot be undone.".Loc()));
             ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(40 / 255f, 167 / 255f, 69 / 255f, 1.0f));
-            if (ImGui.Button("YES".Loc(), new Vector2(100f, 0)))
+            if (ImGui.Button("YES".Loc(), new Vector2(Utils.Px(100f), 0)))
             {
                 if (_importedRestrictions != null)
                 {
@@ -1120,7 +1135,7 @@ public class ConfigUi : Window, IDisposable
                     ref LazyLoot.Config.ShowRollWatchFloating))
                 LazyLoot.Config.Save();
 
-            ImGui.SetNextItemWidth(100 * ImGui.GetFontSize() / 16f);
+            ImGui.SetNextItemWidth(Utils.Px(100));
             if (ImGui.SliderInt("Seconds an item must wait before the small window appears".Loc(),
                     ref LazyLoot.Config.RollWatchFloatingDelaySeconds, 0, 60))
                 LazyLoot.Config.Save();
