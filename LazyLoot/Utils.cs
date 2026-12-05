@@ -71,6 +71,7 @@ internal static class Utils
         if (ImGui.Button(buttonLabel))
         {
             state.FocusOnOpen = true;
+            state.LastQuery = null;
             ImGui.OpenPopup(popupId);
         }
 
@@ -108,30 +109,22 @@ internal static class Utils
             ImGui.Dummy(new Vector2(0, 4));
         }
 
+        // 只在搜尋字串變了（或剛打開）才重查：Item 表約五萬列，逐列比對名字不能每 0.1 秒做一次。
         var now = ImGui.GetTime();
-        var shouldRefresh =
-            now > state.LastSearchTime + debounceSeconds;
-
-        if (shouldRefresh)
+        var q = state.Query.Trim();
+        if (q != state.LastQuery && now > state.LastSearchTime + debounceSeconds)
         {
             state.LastSearchTime = now;
-
-            var q = state.Query.Trim();
-            var results = getResults(q);
-
-            state.CachedResults = results
+            state.LastQuery = q;
+            state.CachedResults = getResults(q)
                 .Take(maxResults)
                 .ToList();
+            state.CachedWidest = state.CachedResults.Count == 0
+                ? 200f
+                : state.CachedResults.Max(x => ImGui.CalcTextSize(getItemLabel(x)).X);
         }
 
-        var widest = state.CachedResults.Count == 0
-            ? 200f
-            : state.CachedResults
-                .Select(x => ImGui.CalcTextSize(getItemLabel(x)).X)
-                .DefaultIfEmpty(200f)
-                .Max();
-
-        var width = MathF.Max(minWidth, widest + 30f);
+        var width = MathF.Max(minWidth, state.CachedWidest + 30f);
         ImGui.SetNextItemWidth(width);
 
         if (state.FocusOnOpen)
@@ -191,6 +184,8 @@ internal static class Utils
     private sealed class PopupListState<T>
     {
         public List<T> CachedResults = [];
+        public float CachedWidest = 200f;
+        public string? LastQuery;
         public bool FocusOnOpen;
         public double LastSearchTime;
         public string Query = "";

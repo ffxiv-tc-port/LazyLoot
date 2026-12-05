@@ -400,13 +400,25 @@ public class ConfigUi : Window, IDisposable
         ImGui.SetNextItemWidth(100);
         ImGui.DragInt("###RestrictionSealsAmnt", ref LazyLoot.Config.RestrictionSealsAmnt);
         ImGui.SameLine();
-        ImGui.Text("(item level ?? and below)".Loc(Roller.ConvertSealsToIlvl(LazyLoot.Config.RestrictionSealsAmnt)));
+        ImGui.Text(SealIlvlLabel(LazyLoot.Config.RestrictionSealsAmnt));
         ImGuiComponents.HelpMarker(
             "This setting will only apply to gear able to be turned in for expert delivery.".Loc());
 
         ImGui.Checkbox("###NeverPassGlam", ref LazyLoot.Config.NeverPassGlam);
         ImGui.SameLine();
         ImGui.TextWrapped("Never pass on glamour items (Items that have an item and iLvl of 1)".Loc());
+    }
+
+    private static int _sealLabelFor = int.MinValue;
+    private static string _sealLabel = string.Empty;
+
+    // 軍票換算要掃整張表，只在數值變了才重算。
+    private static string SealIlvlLabel(int seals)
+    {
+        if (seals == _sealLabelFor) return _sealLabel;
+        _sealLabel = "(item level ?? and below)".Loc(Roller.ConvertSealsToIlvl(seals));
+        _sealLabelFor = seals;
+        return _sealLabel;
     }
 
     private static void CenterText()
