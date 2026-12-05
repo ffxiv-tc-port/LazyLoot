@@ -16,21 +16,40 @@ namespace LazyLoot;
 
 internal static class Roller
 {
-    private unsafe delegate bool RollItemRaw(Loot* lootIntPtr, RollResult option, uint lootItemIndex);
+    // 遊戲的擲骰函式不設回傳值（正常路徑恆回 1），所以宣告成 void，成敗只看拾取清單那一格之後有沒有變。
+    private unsafe delegate void RollItemRaw(Loot* lootIntPtr, RollResult option, uint lootItemIndex);
 
-    private static RollItemRaw _rollItemRaw;
+    private static RollItemRaw? _rollItemRaw;
+    private static bool _rollFunctionMissing;
 
-    private static uint _itemId = 0, _index = 0;
+    private static readonly RollSlotTracker Slots = new();
 
-    public static void Clear()
+    internal enum RollOutcome
     {
-        _itemId = _index = 0;
+        /// <summary>這一次處理了一格（擲了、或跳過），下次再來。</summary>
+        Continue,
+        /// <summary>沒有可擲的格子了，本輪結束。</summary>
+        Finished,
+        /// <summary>擲骰函式解不到（本次載入不再嘗試），本輪結束。</summary>
+        RollFunctionMissing,
     }
 
-    public static bool RollOneItem(RollResult option, ref int need, ref int greed, ref int pass)
+    public static void Clear() => Slots.Clear();
+
+    public static RollOutcome RollOneItem(RollResult option, RollTally tally)
     {
+        if (!EnsureRollFunction())
+            return RollOutcome.RollFunctionMissing;
+
         if (!GetNextLootItem(out var index, out var loot))
-            return false;
+            return RollOutcome.Finished;
+
+        var step = Slots.Next(loot.ItemId, index, LazyLoot.Config.NoPassEmergency);
+        if (step == RollAttemptLogic.Step.Skip)
+        {
+            NotifySkipped(loot.ItemId, index, $"連續 {RollAttemptLogic.MaxAttemptsPerSlot} 次擲骰後這一格仍未變成已擲");
+            return RollOutcome.Continue;
+        }
 
         // Make sure we ignore the fulf state if the user has custom item rules
         // Otherwise, we make sure the option is a valid roll
@@ -40,57 +59,38 @@ internal static class Roller
             : ResultMerge(option, GetRestrictResult(loot),
                 GetPlayerRestrictByItemId(loot.ItemId, loot.RollState == RollState.UpToNeed));
 
-        var emergencyPass = false;
-        if (_itemId == loot.ItemId && index == _index)
+        var emergencyPass = step == RollAttemptLogic.Step.EmergencyPass;
+        if (emergencyPass)
         {
-            if (LazyLoot.Config.DiagnosticsMode && !LazyLoot.Config.NoPassEmergency)
+            if (LazyLoot.Config.DiagnosticsMode)
                 DuoLog.Debug(
-                    $"{Svc.Data.GetExcelSheet<Item>().GetRow(loot.ItemId).Name.ToString()} has failed to roll for some reason. Passing for safety. [Emergency pass]");
-
-            if (!LazyLoot.Config.NoPassEmergency)
-            {
-                switch (option)
-                {
-                    case RollResult.Needed:
-                        need--;
-                        break;
-                    case RollResult.Greeded:
-                        greed--;
-                        break;
-                    default:
-                        pass--;
-                        break;
-                }
-
-                option = RollResult.Passed;
-                emergencyPass = true;
-            }
+                    $"{ItemName(loot.ItemId)} has failed to roll for some reason. Passing for safety. [Emergency pass]");
+            option = RollResult.Passed;
         }
 
-        var nativeResult = RollItem(option, index);
+        var called = RollItem(option, index);
         // 要使用者回報的診斷：一件一行（兩件之間至少 1.5 秒），用來對帳 LootItem 的位移與擲骰函式是否被呼叫到。
         Svc.Log.Information(
-            $"[LazyLoot] 擲骰：物品 {loot.ItemId}（{Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(loot.ItemId)?.Name.ToString() ?? "?"}）"
-            + $" 格 {index} RollState={loot.RollState}({(byte)loot.RollState}) LootMode={loot.LootMode}({(int)loot.LootMode})"
+            $"[LazyLoot] 擲骰：物品 {loot.ItemId}（{ItemName(loot.ItemId)}）"
+            + $" 格 {index} 第 {Slots.Attempt} 次 RollState={loot.RollState}({(byte)loot.RollState}) LootMode={loot.LootMode}({(int)loot.LootMode})"
             + $" weekly={loot.WeeklyLootItem} 選擇={option} 緊急放棄={emergencyPass}"
-            + $" 原生回傳={(nativeResult is { } r ? r.ToString() : "未呼叫")}");
-        _itemId = loot.ItemId;
-        _index = index;
+            + $" 擲骰函式={(called ? "已呼叫" : "未呼叫")}");
 
-        switch (option)
-        {
-            case RollResult.Needed:
-                need++;
-                break;
-            case RollResult.Greeded:
-                greed++;
-                break;
-            default:
-                pass++;
-                break;
-        }
+        if (called)
+            tally.Record(loot.ItemId, index, option);
 
-        return true;
+        return RollOutcome.Continue;
+    }
+
+    private static string ItemName(uint itemId)
+        => Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId)?.Name.ToString() ?? "?";
+
+    // 跳過＝這一輪不再碰這一格（不擲、不放棄），由使用者自己在擲骰視窗處理。
+    private static void NotifySkipped(uint itemId, uint index, string reason)
+    {
+        var name = ItemName(itemId);
+        Svc.Log.Information($"[LazyLoot] 跳過：物品 {itemId}（{name}）格 {index}：{reason}；這一輪不再自動擲這一件");
+        LazyLoot.ChatNotice("Skipped ?? after it did not register as rolled; please roll on it in the game's loot window.".Loc(name));
     }
 
     private static RollResult GetRestrictResult(LootItem loot)
@@ -454,6 +454,8 @@ internal static class Roller
                 loot.ItemId -= 1000000;
             if (loot.ChestObjectId is 0 or 0xE0000000)
                 continue;
+            if (Slots.IsSkipped(loot.ItemId, i))
+                continue;
             if (loot.RollResult != RollResult.UnAwarded)
                 continue;
             if (loot.RollState is RollState.Rolled or RollState.Unavailable or RollState.Unknown)
@@ -523,24 +525,42 @@ internal static class Roller
         return false;
     }
 
-    // 回傳擲骰函式的原值（只記進 log、不判成敗）；null＝函式解不到或擲例外，這次沒有呼叫到。
-    private static unsafe bool? RollItem(RollResult option, uint index)
+    // 特徵碼只解一次：解不到就記旗標、本次載入不再掃（每次重掃整段 .text 又沒有用）。
+    // 🔴 這條特徵碼在台服 7.30 仍命中兩處：是同一支函式未被 COMDAT 折疊的兩份複本（除相對位移外逐位元組相同），
+    //    呼叫任一者行為相同。這裡是裸函式指標呼叫，所以特徵碼延長到它專有的大型堆疊框（sub rsp, 0xf80），
+    //    降低改版後誤中不相干函式的機率。
+    private static bool EnsureRollFunction()
     {
+        if (_rollItemRaw != null) return true;
+        if (_rollFunctionMissing) return false;
+
         try
         {
-            // 🔴 這條特徵碼在台服 7.20 命中兩處:是同一支 RollItemRaw 未被 COMDAT 折疊的兩份複本(除相對位移位元組外逐位元組相同),
-            //    呼叫任一者行為相同 ⇒ 多重命中良性。這裡是 Marshal.GetDelegateForFunctionPointer 的裸函式指標呼叫,
-            //    所以把特徵碼延長到 RollItemRaw 專有的大型堆疊框(sub rsp, 0xf80),降低改版後誤中不相干函式的機率。
-            //    ScanText 找不到時擲例外→被下方 catch 吞下、_rollItemRaw 留 null→?.Invoke 空操作(fail-closed,擲骰不發生)。
-            _rollItemRaw ??=
-                Marshal.GetDelegateForFunctionPointer<RollItemRaw>(
-                    Svc.SigScanner.ScanText("41 83 F8 ?? 0F 83 ?? ?? ?? ?? 48 89 5C 24 08 48 89 74 24 10 57 48 81 EC 80 0F 00 00"));
-            return _rollItemRaw?.Invoke(Loot.Instance(), option, index);
+            _rollItemRaw = Marshal.GetDelegateForFunctionPointer<RollItemRaw>(
+                Svc.SigScanner.ScanText("41 83 F8 ?? 0F 83 ?? ?? ?? ?? 48 89 5C 24 08 48 89 74 24 10 57 48 81 EC 80 0F 00 00"));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _rollFunctionMissing = true;
+            Svc.Log.Warning(ex, "[LazyLoot] 找不到遊戲的擲骰函式（特徵碼對不上）；本次載入停用擲骰，不再重試");
+            return false;
+        }
+    }
+
+    // true＝擲骰函式有被呼叫到（不代表伺服器接受；那要看下一次那一格還在不在）。
+    private static unsafe bool RollItem(RollResult option, uint index)
+    {
+        if (_rollItemRaw == null) return false;
+        try
+        {
+            _rollItemRaw(Loot.Instance(), option, index);
+            return true;
         }
         catch (Exception ex)
         {
             Svc.Log.Warning(ex, "Warning at roll");
-            return null;
+            return false;
         }
     }
 

@@ -44,7 +44,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
     static DateTime _nextRollTime = DateTime.Now;
     static RollResult _rollOption = RollResult.UnAwarded;
-    private static int _need, _greed, _pass;
+    private static readonly RollTally Tally = new();
+    private static bool _rollFunctionMissingNotified;
 
     private const uint CastYourLotMessage = 5194;
     private const uint WeeklyLockoutMessage = 4234;
@@ -145,10 +146,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     private static void StopAll(string reason)
     {
         var wasRolling = _rollOption != RollResult.UnAwarded;
-        var rolled = _need + _greed + _pass;
-        _rollOption = RollResult.UnAwarded;
-        _need = _greed = _pass = 0;
-        Roller.Clear();
+        var rolled = Tally.Total;
+        EndRound();
         Svc.Log.Information(wasRolling
             ? $"[LazyLoot] 收到急停（{reason}）：已取消進行中的這一輪擲骰（本輪已擲 {rolled} 件，其餘不再自動擲）；自動擲骰開關與設定不變。"
             : $"[LazyLoot] 收到急停（{reason}）：沒有進行中的擲骰；自動擲骰開關與設定不變。");
@@ -473,17 +472,44 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
         try
         {
-            if (Roller.RollOneItem(_rollOption, ref _need, ref _greed, ref _pass)) return; //Finish the loot
-            ShowResult(_need, _greed, _pass);
-            _need = _greed = _pass = 0;
-            _rollOption = RollResult.UnAwarded;
-            Roller.Clear();
+            switch (Roller.RollOneItem(_rollOption, Tally))
+            {
+                case Roller.RollOutcome.Continue:
+                    return;
+                case Roller.RollOutcome.RollFunctionMissing:
+                    NotifyRollFunctionMissing();
+                    break;
+                default:
+                    ShowResult(Tally.Need, Tally.Greed, Tally.Pass);
+                    break;
+            }
+
+            EndRound();
         }
         catch (Exception ex)
         {
             Svc.Log.Error(ex, "Something Wrong with rolling!");
         }
     }
+
+    // 清掉進行中的這一輪（待擲選項、件數、跳過的格子）；不動任何設定。
+    private static void EndRound()
+    {
+        _rollOption = RollResult.UnAwarded;
+        Tally.Clear();
+        Roller.Clear();
+    }
+
+    private static void NotifyRollFunctionMissing()
+    {
+        if (_rollFunctionMissingNotified) return;
+        _rollFunctionMissingNotified = true;
+        ChatNotice("Could not find the game's roll function (the game may have been updated). Automatic rolling and /lazy rolling are off until the plugin is updated; please roll in the game's loot window.".Loc());
+    }
+
+    /// <summary>給使用者看的一行聊天提示（只進聊天欄的系統訊息，不寫 log）。</summary>
+    internal static void ChatNotice(string text)
+        => Svc.Chat.Print(new SeString(new TextPayload("[LazyLoot] "), new TextPayload(text)));
 
     private static void ShowResult(int need, int greed, int pass)
     {
