@@ -55,13 +55,15 @@ internal static class Roller
             return RollOutcome.Continue;
         }
 
-        // Make sure we ignore the fulf state if the user has custom item rules
-        // Otherwise, we make sure the option is a valid roll
-        var userRules = GetPlayerCustomRestrict(loot);
-        option = userRules != null
-            ? ResultMerge(GetRestrictResult(loot), (RollResult)userRules)
-            : ResultMerge(option, GetRestrictResult(loot),
-                GetPlayerRestrictByItemId(loot.ItemId, loot.RollState == RollState.UpToNeed));
+        if (Decide(new LootCandidate(loot.ItemId, loot.RollState, loot.LootMode), option, CurrentDutyId(),
+                LazyLoot.Config.DiagnosticsMode) is not { } decided)
+        {
+            // GetNextLootItem 已濾掉「不處理」；到這裡代表規則在兩次讀取之間被改掉，這一輪就不碰這一格。
+            Slots.Skip(loot.ItemId, index);
+            return RollOutcome.Continue;
+        }
+
+        option = decided;
 
         var emergencyPass = step == RollAttemptLogic.Step.EmergencyPass;
         if (emergencyPass)
@@ -106,7 +108,49 @@ internal static class Roller
         LazyLoot.ChatNotice("Skipped ?? after it did not register as rolled; please roll on it in the game's loot window.".Loc(name));
     }
 
-    private static RollResult GetRestrictResult(LootItem loot)
+    /// <summary>決策只需要拾取格的這三個欄位；/lazy test 用假設值組一個。</summary>
+    internal readonly record struct LootCandidate(uint ItemId, RollState RollState, LootMode LootMode);
+
+    private static unsafe uint CurrentDutyId() => GameMain.Instance()->CurrentContentFinderConditionId;
+
+    /// <summary>
+    /// 實擲與 /lazy test 共用的唯一決策；null＝不處理（物品或任務規則設成「不處理」）。
+    /// <paramref name="diag"/> 只決定要不要印理由，不影響結果。一般限制只在沒有任何規則時才算（它有成本也會印理由）。
+    /// </summary>
+    private static RollResult? Decide(LootCandidate loot, RollResult option, uint dutyId, bool diag)
+    {
+        var itemRule = RestrictionLookup.Find(LazyLoot.Config.Restrictions.Items, loot.ItemId);
+        var dutyRule = RestrictionLookup.Find(LazyLoot.Config.Restrictions.Duties, dutyId);
+        if (RollDecision.IsIgnored(itemRule?.RollRule, dutyRule?.RollRule))
+            return null;
+
+        var lootItem = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(loot.ItemId);
+        var forcedPass = lootItem == null || (lootItem.Value.IsUnique && ItemCount(loot.ItemId) > 0);
+        if (diag && !forcedPass)
+        {
+            if (itemRule != null)
+                Svc.Log.Debug($"{lootItem!.Value.Name.ToString()} is {RuleVerb(itemRule.RollRule)}. [Item Custom Restriction]");
+            else if (dutyRule != null)
+                Svc.Log.Debug(
+                    $"{lootItem!.Value.Name.ToString()} is {RuleVerb(dutyRule.RollRule)} due to being in {DutyNameForLog(dutyId)}. [Duty Custom Restriction]");
+        }
+
+        var hasRule = forcedPass || itemRule != null || dutyRule != null;
+        var general = hasRule
+            ? RollResult.UnAwarded
+            : GetPlayerRestrictByItemId(loot.ItemId, loot.RollState == RollState.UpToNeed, diag);
+        return RollDecision.Combine(option, GetRestrictResult(loot, diag), forcedPass, itemRule?.RollRule,
+            dutyRule?.RollRule, general);
+    }
+
+    private static string RuleVerb(RollResult rule) => rule switch
+    {
+        RollResult.Greeded => "greeding",
+        RollResult.Needed => "needing",
+        _ => "passing",
+    };
+
+    private static RollResult GetRestrictResult(LootCandidate loot, bool diag)
     {
         var item = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(loot.ItemId);
         if (item == null)
@@ -123,7 +167,7 @@ internal static class Roller
         if (item.Value.IsUnique && IsItemUnlocked(loot.ItemId))
             stateMax = RollResult.Passed;
 
-        if (LazyLoot.Config.DiagnosticsMode && stateMax == RollResult.Passed)
+        if (diag && stateMax == RollResult.Passed)
             DuoLog.Debug($"{item.Value.Name.ToString()} can only be passed on. [RollState UpToPass]");
 
         //Checks what the player set loot rules are
@@ -134,53 +178,7 @@ internal static class Roller
             _ => RollResult.Passed
         };
 
-        return ResultMerge(stateMax, ruleMax);
-    }
-
-    private static unsafe RollResult? GetPlayerCustomRestrict(LootItem loot)
-    {
-        var lootItem = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(loot.ItemId);
-        if (lootItem == null || (lootItem.Value.IsUnique && ItemCount(loot.ItemId) > 0))
-            return RollResult.Passed;
-
-        // Here, we will check for the specific rules for items.
-        var itemCustomRestriction =
-            LazyLoot.Config.Restrictions.Items.FirstOrDefault(x => x.Id == loot.ItemId);
-        if (itemCustomRestriction is { Enabled: true })
-        {
-            if (LazyLoot.Config.DiagnosticsMode)
-            {
-                var action = itemCustomRestriction.RollRule == RollResult.Passed ? "passing" :
-                    itemCustomRestriction.RollRule == RollResult.Greeded ? "greeding" :
-                    itemCustomRestriction.RollRule == RollResult.Needed ? "needing" : "passing";
-                Svc.Log.Debug($"{lootItem.Value.Name.ToString()} is {action}. [Item Custom Restriction]");
-            }
-
-            return itemCustomRestriction.RollRule;
-        }
-
-        // Here, we will check for the specific rules for the Duty.
-        // Match on the raw id: GetRow(id).RowId is always id when the row exists, and GetRow
-        // throws ArgumentOutOfRangeException when it does not, so comparing the id directly is
-        // behaviourally identical but cannot throw on an id the current game data has no row for.
-        var currentDutyId = GameMain.Instance()->CurrentContentFinderConditionId;
-        var dutyCustomRestriction =
-            LazyLoot.Config.Restrictions.Duties.FirstOrDefault(x => x.Id == currentDutyId);
-        if (dutyCustomRestriction is { Enabled: true })
-        {
-            if (LazyLoot.Config.DiagnosticsMode)
-            {
-                var action = dutyCustomRestriction.RollRule == RollResult.Passed ? "passing" :
-                    dutyCustomRestriction.RollRule == RollResult.Greeded ? "greeding" :
-                    dutyCustomRestriction.RollRule == RollResult.Needed ? "needing" : "passing";
-                Svc.Log.Debug(
-                    $"{lootItem.Value.Name.ToString()} is {action} due to being in {DutyNameForLog(currentDutyId)}. [Duty Custom Restriction]");
-            }
-
-            return dutyCustomRestriction.RollRule;
-        }
-
-        return null;
+        return RollDecision.Merge(stateMax, ruleMax);
     }
 
     /// <summary>
@@ -201,13 +199,13 @@ internal static class Roller
         return restriction && (!onlyUntradeable || onlyUntradeable && item!.Value.IsUntradable);
     }
 
-    private static unsafe RollResult GetPlayerRestrictByItemId(uint itemId, bool canNeed)
+    private static unsafe RollResult GetPlayerRestrictByItemId(uint itemId, bool canNeed, bool diag)
     {
         var lootItem = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId);
 
         // 褪色樂譜對應的正本只有這兩個限制會用到；兩個都關就不查 Recipe 表。
         var orchId = LazyLoot.Config.RestrictionIgnoreItemUnlocked || LazyLoot.Config.RestrictionIgnoreFadedCopy
-            ? FadedCopyTarget(itemId)
+            ? FadedCopyTarget(itemId, diag)
             : 0;
 
         if (lootItem == null)
@@ -218,7 +216,7 @@ internal static class Roller
 
         if (lootItem.Value.IsUnique && ItemCount(itemId) > 0)
         {
-            if (LazyLoot.Config.DiagnosticsMode)
+            if (diag)
                 DuoLog.Debug(
                     $"{lootItem.Value.Name} has been passed due to being unique and you already possess one. [Unique Item]");
             return RollResult.Passed;
@@ -228,7 +226,7 @@ internal static class Roller
         if (LazyLoot.Config.NeverPassGlam && lootItem.Value is { LevelEquip: 1, LevelItem.Value.RowId: 1 } &&
             lootItem.Value.EquipSlotCategory.Value.RowId != 0)
         {
-            if (LazyLoot.Config.DiagnosticsMode)
+            if (diag)
                 DuoLog.Debug(
                     $"{lootItem.Value.Name} has been set to not pass if possible due to being set to never skip glamour items. [Never Pass Glam]");
             return RollResult.Needed;
@@ -240,7 +238,7 @@ internal static class Roller
             if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreItemUnlocked,
                     LazyLoot.Config.RestrictionAllUnlockablesOnlyUntradeables, lootItem))
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on all items already unlocked"" enabled. [Pass All Unlocked]");
                 return RollResult.Passed;
@@ -250,7 +248,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionFadedCopyOnlyUntradeables, lootItem) &&
                 lootItem.Value is { FilterGroup: 12, ItemUICategory.RowId: 94 })
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked Faded Copies"" enabled. [Pass Faded Copies]");
                 return RollResult.Passed;
@@ -262,7 +260,7 @@ internal static class Roller
             if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreItemUnlocked,
                     LazyLoot.Config.RestrictionAllUnlockablesOnlyUntradeables, lootItem))
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on all items already unlocked"" enabled. [Pass All Unlocked]");
                 return RollResult.Passed;
@@ -272,7 +270,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionMountsOnlyUntradeables, lootItem) &&
                 lootItem.Value.ItemAction.Value.Type == 1322)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked mounts"" enabled. [Pass Unlocked Mounts]");
                 return RollResult.Passed;
@@ -282,7 +280,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionMinionsOnlyUntradeables, lootItem) &&
                 lootItem.Value.ItemAction.Value.Type == 853)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked minions"" enabled. [Pass Unlocked Minions]");
                 return RollResult.Passed;
@@ -292,7 +290,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionBardingsOnlyUntradeables, lootItem) &&
                 lootItem.Value.ItemAction.Value.Type == 1013)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked bardings"" enabled. [Pass Unlocked Bardings]");
                 return RollResult.Passed;
@@ -302,7 +300,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionEmoteHairstyleOnlyUntradeables, lootItem) &&
                 lootItem.Value.ItemAction.Value.Type == 2633)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked emotes and hairstyles"" enabled. [Pass Unlocked Emote/Hairstyle]");
                 return RollResult.Passed;
@@ -312,7 +310,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionTripleTriadCardsOnlyUntradeables, lootItem) &&
                 lootItem.Value.ItemAction.Value.Type == 3357)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked triple triad cards"" enabled. [Pass Unlocked Cards]");
                 return RollResult.Passed;
@@ -322,7 +320,7 @@ internal static class Roller
                     LazyLoot.Config.RestrictionOrchestrionRollsOnlyUntradeables, lootItem) &&
                 lootItem.Value.ItemAction.Value.Type == 25183)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked orchestrion rolls"" enabled. [Pass Unlocked Orchestrions]");
                 return RollResult.Passed;
@@ -338,7 +336,7 @@ internal static class Roller
                         lootItem.Value.LevelItem.RowId, out var gcSealValue)
                     && gcSealValue < LazyLoot.Config.RestrictionSealsAmnt)
                 {
-                    if (LazyLoot.Config.DiagnosticsMode)
+                    if (diag)
                         DuoLog.Debug(
                             $@"{lootItem.Value.Name} has been passed due to not reaching your set seals amount (Set: {LazyLoot.Config.RestrictionSealsAmnt} | Item: {gcSealValue} ) [Pass Seals]");
                     return RollResult.Passed;
@@ -356,7 +354,7 @@ internal static class Roller
                     var toReturn = LazyLoot.Config.RestrictionLootLowerThanJobIlvlRollState == 0
                         ? RollResult.Greeded
                         : RollResult.Passed;
-                    if (toReturn == RollResult.Passed && LazyLoot.Config.DiagnosticsMode)
+                    if (toReturn == RollResult.Passed && diag)
                         DuoLog.Debug(
                             $@"{lootItem.Value.Name} has been passed due to its iLvl being lower than your your current Job (Your: {Utils.GetPlayerIlevel()} | Item: {lootItem.Value.LevelItem.RowId} ) [Pass Item Level Job]");
                     return toReturn;
@@ -366,7 +364,7 @@ internal static class Roller
             if (LazyLoot.Config.RestrictionIgnoreItemLevelBelow
                 && lootItem.Value.LevelItem.RowId < LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $@"{lootItem.Value.Name} has been passed due to not reaching the item level required (Set: {LazyLoot.Config.RestrictionIgnoreItemLevelBelowValue} | Item: {lootItem.Value.LevelItem.RowId} ) [Pass Item Level]");
                 return RollResult.Passed;
@@ -394,7 +392,7 @@ internal static class Roller
                     var toReturn = LazyLoot.Config.RestrictionLootIsJobUpgradeRollState == 0
                         ? RollResult.Greeded
                         : RollResult.Passed;
-                    if (toReturn == RollResult.Passed && LazyLoot.Config.DiagnosticsMode)
+                    if (toReturn == RollResult.Passed && diag)
                         DuoLog.Debug(
                             $@"{lootItem.Value.Name} has been passed due to its iLvl being lower than your your current equipped item (Item: {lootItem.Value.LevelItem.RowId} | Your: {itemsToVerify.Min()} ) [Pass Item Level Job]");
                     return toReturn;
@@ -430,7 +428,7 @@ internal static class Roller
     // 道具 id → 它是褪色樂譜時對應的正本 id（0＝不是褪色樂譜或找不到配方）。遊戲資料一次載入內不變，所以快取。
     private static readonly Dictionary<uint, uint> FadedCopyTargets = [];
 
-    public static uint FadedCopyTarget(uint itemId)
+    public static uint FadedCopyTarget(uint itemId, bool diag)
     {
         if (FadedCopyTargets.TryGetValue(itemId, out var cached)) return cached;
 
@@ -443,7 +441,7 @@ internal static class Roller
                 .FirstOrDefault();
             if (recipe.RowId != 0)
             {
-                if (LazyLoot.Config.DiagnosticsMode)
+                if (diag)
                     DuoLog.Debug(
                         $"Updating Faded Copy {lumina.Value.Name} ({itemId}) to Non-Faded {recipe.Name} ({recipe.RowId})");
                 target = recipe.RowId;
@@ -453,17 +451,6 @@ internal static class Roller
         FadedCopyTargets[itemId] = target;
         return target;
     }
-
-    private static RollResult ResultMerge(params RollResult[] results)
-    {
-        return results.Max() switch
-        {
-            RollResult.Needed => RollResult.Needed,
-            RollResult.Greeded => RollResult.Greeded,
-            _ => RollResult.Passed
-        };
-    }
-
 
     private static unsafe bool GetNextLootItem(out uint i, out LootItem loot)
     {
@@ -487,56 +474,20 @@ internal static class Roller
             if (loot.LootMode is LootMode.LootMasterGreedOnly or LootMode.Unavailable)
                 continue;
 
-            var checkWeekly = LazyLoot.Config.RestrictionWeeklyLockoutItems;
-
-            var lootId = loot.ItemId;
-            // See GetPlayerCustomRestrict: match on the raw id so an id with no row in the
-            // current game data cannot throw out of the loot loop.
-            var currentDutyId = GameMain.Instance()->CurrentContentFinderConditionId;
-
-            // We load the users restrictions
-            var itemCustomRestriction =
-                LazyLoot.Config.Restrictions.Items.FirstOrDefault(x =>
-                    x.Id == lootId && x is { Enabled: true });
-            var dutyCustomRestriction =
-                LazyLoot.Config.Restrictions.Duties.FirstOrDefault(x =>
-                    x.Id == currentDutyId && x is { Enabled: true, RollRule: RollResult.UnAwarded });
-
-            Item? item = null;
-
-            if (LazyLoot.Config.DiagnosticsMode)
-                // Only load the item if diagnostic mode is on
-                item = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(loot.ItemId);
-
-            if (itemCustomRestriction != null)
+            var itemRule = RestrictionLookup.Find(LazyLoot.Config.Restrictions.Items, loot.ItemId);
+            var dutyRule = RestrictionLookup.Find(LazyLoot.Config.Restrictions.Duties, CurrentDutyId());
+            if (RollDecision.IsIgnored(itemRule?.RollRule, dutyRule?.RollRule))
             {
-                if (itemCustomRestriction.RollRule == RollResult.UnAwarded)
-                {
-                    if (LazyLoot.Config.DiagnosticsMode)
-                        DuoLog.Debug(
-                            $"{item?.Name.ToString()} is being ignored. [Item Custom Restriction]");
-                    continue;
-                }
-
-                checkWeekly = false;
+                if (LazyLoot.Config.DiagnosticsMode)
+                    DuoLog.Debug(itemRule != null
+                        ? $"{ItemName(loot.ItemId)} is being ignored. [Item Custom Restriction]"
+                        : $"{ItemName(loot.ItemId)} is being ignored due to being in {DutyNameForLog(CurrentDutyId())}. [Duty Custom Restriction]");
+                continue;
             }
 
-            if (itemCustomRestriction == null && dutyCustomRestriction != null)
-            {
-                if (dutyCustomRestriction.RollRule == RollResult.UnAwarded)
-                {
-                    if (LazyLoot.Config.DiagnosticsMode)
-                        DuoLog.Debug(
-                            $"{item?.Name.ToString()} is being ignored due to being in {DutyNameForLog(currentDutyId)}. [Duty Custom Restriction]");
-                    continue;
-                }
-
-                checkWeekly = false;
-            }
-
-            // loot.RollValue == 20 means it cant be rolled because one was already obtained this week.
-            // we ignore that so it will be passed automatically, as there is nothing the user can do other than
-            // pass it
+            // 物品規則（不是「不處理」）連週限道具也照規則擲；任務規則不會。
+            // RollState 20＝本週已取得過、只能放棄：照常交給決策（結果必為放棄），使用者本來也只能放棄。
+            var checkWeekly = LazyLoot.Config.RestrictionWeeklyLockoutItems && itemRule == null;
             if (loot.WeeklyLootItem && (byte)loot.RollState != 20 && checkWeekly)
                 continue;
 
@@ -608,10 +559,6 @@ internal static class Roller
         return ilvl;
     }
 
-    // ########################################
-    // New Shit to allow IPC call
-    // ########################################
-
     internal enum LlDecision : int
     {
         DoNothing = 0,
@@ -620,60 +567,25 @@ internal static class Roller
         Need = 3
     }
 
+    /// <summary>
+    /// <c>/lazy test</c> 試算：與實擲走同一個 <see cref="Decide"/>，假設這件可擲需求、一般拾取規則、不是週限道具、
+    /// 在目前所在的任務；選項取自動擲骰（FULF）目前的模式。理由一律印出，不動任何設定。
+    /// </summary>
     internal static LlDecision WhatWouldLlDo(uint itemId)
     {
-        RollResult baseIntent = LazyLoot.Config.FulfRoll switch
+        var option = LazyLoot.Config.FulfRoll switch
         {
             0 => RollResult.Needed,
             1 => RollResult.Greeded,
-            2 => RollResult.Passed,
-            _ => RollResult.UnAwarded
+            _ => RollResult.Passed,
         };
 
-        var custom = GetCustomRuleByItemId(itemId);
-        var chosen = custom ?? baseIntent;
-        var maxAllowed = GetRestrictResultAssumingUpToNeedNormal(itemId);
-        var userRestrict = GetPlayerRestrictByItemId(itemId, true);
-        var final = MergeWithUnAwarded(chosen, maxAllowed, userRestrict);
-
-        return final switch
+        return Decide(new LootCandidate(itemId, RollState.UpToNeed, LootMode.Normal), option, CurrentDutyId(), diag: true) switch
         {
-            RollResult.UnAwarded => LlDecision.DoNothing,
-            RollResult.Passed => LlDecision.Pass,
+            null => LlDecision.DoNothing,
             RollResult.Greeded => LlDecision.Greed,
             RollResult.Needed => LlDecision.Need,
-            _ => LlDecision.Pass
+            _ => LlDecision.Pass,
         };
-    }
-
-    private static unsafe RollResult? GetCustomRuleByItemId(uint itemId)
-    {
-        var lootItem = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId);
-        if (lootItem == null || (lootItem.Value.IsUnique && ItemCount(itemId) > 0)) return RollResult.Passed;
-
-        var itemCustom = LazyLoot.Config.Restrictions.Items.FirstOrDefault(x => x.Id == itemId);
-        if (itemCustom is { Enabled: true }) return itemCustom.RollRule;
-
-        return null;
-    }
-
-    private static RollResult GetRestrictResultAssumingUpToNeedNormal(uint itemId)
-    {
-        var item = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId);
-        if (item == null) return RollResult.Passed;
-
-        var stateMax = RollResult.Needed;
-        const RollResult ruleMax = RollResult.Needed;
-        if (item.Value.IsUnique && IsItemUnlocked(itemId)) stateMax = RollResult.Passed;
-
-        return ResultMerge(stateMax, ruleMax);
-    }
-
-    private static RollResult MergeWithUnAwarded(params RollResult[] results)
-    {
-        if (results.All(r => r == RollResult.UnAwarded)) return RollResult.UnAwarded;
-
-        var filtered = results.Where(r => r != RollResult.UnAwarded).ToArray();
-        return filtered.Length == 0 ? RollResult.UnAwarded : ResultMerge(filtered);
     }
 }

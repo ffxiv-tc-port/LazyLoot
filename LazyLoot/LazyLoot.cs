@@ -801,12 +801,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
         var item = itemRow.Value;
 
-        var tempDiagnosticsMode = Config.DiagnosticsMode;
-        Config.DiagnosticsMode = true;
-        Config.Save();
         var decision = Roller.WhatWouldLlDo(itemId);
-        Config.DiagnosticsMode = tempDiagnosticsMode;
-        Config.Save();
 
         var decisionText = decision switch
         {

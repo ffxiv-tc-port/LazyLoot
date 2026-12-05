@@ -63,6 +63,63 @@ public sealed class RollSlotTracker
     }
 }
 
+/// <summary>
+/// 擲骰選項的合併規則。RollResult 數值越大越保守（需求 1、貪婪 2、放棄 5），「取較嚴格」＝取最大；未分配（0）不參與。
+/// </summary>
+public static class RollDecision
+{
+    public static RollResult Merge(params RollResult[] results)
+    {
+        var max = RollResult.UnAwarded;
+        foreach (var r in results)
+            if (r > max) max = r;
+        return max switch
+        {
+            RollResult.Needed => RollResult.Needed,
+            RollResult.Greeded => RollResult.Greeded,
+            _ => RollResult.Passed,
+        };
+    }
+
+    /// <summary>規則設成「不處理」（未分配）：物品規則優先；沒有物品規則時才看任務規則。</summary>
+    public static bool IsIgnored(RollResult? itemRule, RollResult? dutyRule)
+        => itemRule == RollResult.UnAwarded || (itemRule == null && dutyRule == RollResult.UnAwarded);
+
+    /// <summary>
+    /// 一件戰利品最後送出的選項；null＝不處理。有規則（含「獨特且已持有／查不到道具」強制放棄）時忽略傳入的選項與一般限制，
+    /// 只和拾取格上限合併；沒有規則時三者取較嚴格。
+    /// </summary>
+    /// <param name="stateMax">拾取格與隊伍拾取規則允許的上限。</param>
+    /// <param name="generalRestrict">一般限制的結果；未分配＝沒有限制。</param>
+    public static RollResult? Combine(RollResult option, RollResult stateMax, bool forcedPass, RollResult? itemRule,
+        RollResult? dutyRule, RollResult generalRestrict)
+    {
+        if (IsIgnored(itemRule, dutyRule)) return null;
+        RollResult? rule = forcedPass ? RollResult.Passed : itemRule ?? dutyRule;
+        return rule is { } r ? Merge(stateMax, r) : Merge(option, stateMax, generalRestrict);
+    }
+}
+
+/// <summary>物品／任務規則的查詢。實擲與試算、各處查找都用這一套，同一個 Id 有多筆時答案才一致。</summary>
+public static class RestrictionLookup
+{
+    /// <summary>同一 Id 只看第一筆；那一筆停用＝沒有規則。</summary>
+    public static CustomRestriction? Find(IReadOnlyList<CustomRestriction> list, uint id)
+    {
+        foreach (var r in list)
+            if (r.Id == id)
+                return r.Enabled ? r : null;
+        return null;
+    }
+
+    /// <summary>同一 Id 只留第一筆（匯入用）；回傳移除的筆數。</summary>
+    public static int RemoveDuplicateIds(List<CustomRestriction> list)
+    {
+        var seen = new HashSet<uint>();
+        return list.RemoveAll(r => !seen.Add(r.Id));
+    }
+}
+
 /// <summary>遊戲資料表查詢；查不到一律回 false，不擲例外。</summary>
 public static class LootData
 {

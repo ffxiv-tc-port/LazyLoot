@@ -479,7 +479,7 @@ public class ConfigUi : Window, IDisposable
             () =>
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
-                ImGui.TextWrapped("These rules override any other restriction settings, but the weekly lockout.".Loc());
+                ImGui.TextWrapped("These rules override every other restriction setting, including skipping items with a weekly lockout. Rolling still pauses inside a weekly lockout duty.".Loc());
                 ImGui.PopStyleColor();
             });
         ImGui.Dummy(new Vector2(0, 6));
@@ -748,6 +748,9 @@ public class ConfigUi : Window, IDisposable
             var result = JsonSerializer.Deserialize<List<CustomRestriction>>(clipboardText);
             if (result != null)
             {
+                var duplicates = RestrictionLookup.RemoveDuplicateIds(result);
+                if (duplicates > 0)
+                    Svc.Log.Information($"[LazyLoot] 匯入的限制清單有 {duplicates} 筆重複的 ID，只保留每個 ID 的第一筆");
                 _importedRestrictions = result;
                 ImGui.OpenPopup(popupname);
             }
