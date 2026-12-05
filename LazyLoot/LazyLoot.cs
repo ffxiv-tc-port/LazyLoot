@@ -114,14 +114,15 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             ShowInHelp = true,
         });
 
-        Svc.Framework.Update += OnFrameworkUpdate;
-
-        // 擲骰名單在主處理器之後訂閱：它擲例外時只會跳過自己，不會讓自動擲骰那一幀被跳過。
         _rollWatchWindows = new WindowSystem("LazyLootRollWatch");
         _rollWatchWindows.AddWindow(new RollWatchUi(docked: true));
         _rollWatchFloating = new RollWatchUi(docked: false);
         _rollWatchWindows.AddWindow(_rollWatchFloating);
         Svc.PluginInterface.UiBuilder.Draw += _rollWatchWindows.Draw;
+
+        // 建構子不在框架執行緒（LoadSync=false），訂閱當下就可能跑第一幀：主處理器會用到 _rollWatchFloating，所以等它指派完才訂閱。
+        Svc.Framework.Update += OnFrameworkUpdate;
+        // 擲骰名單在主處理器之後訂閱：它擲例外時只會跳過自己，不會讓自動擲骰那一幀被跳過。
         RollWatch.Refresh();
 
         _stopAllProvider = Svc.PluginInterface.GetIpcProvider<string, object>(StopAllIpcName);
