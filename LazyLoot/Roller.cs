@@ -23,6 +23,7 @@ internal static class Roller
     private static bool _rollFunctionMissing;
 
     private static readonly RollSlotTracker Slots = new();
+    private static (uint ItemId, uint Index)? _currentSlot;
 
     internal enum RollOutcome
     {
@@ -41,8 +42,11 @@ internal static class Roller
         if (!EnsureRollFunction())
             return RollOutcome.RollFunctionMissing;
 
+        _currentSlot = null;
         if (!GetNextLootItem(out var index, out var loot))
             return RollOutcome.Finished;
+
+        _currentSlot = (loot.ItemId, index);
 
         var step = Slots.Next(loot.ItemId, index, LazyLoot.Config.NoPassEmergency);
         if (step == RollAttemptLogic.Step.Skip)
@@ -84,6 +88,15 @@ internal static class Roller
 
     private static string ItemName(uint itemId)
         => Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId)?.Name.ToString() ?? "?";
+
+    /// <summary>RollOneItem 處理某一格時擲例外：這一輪跳過那一格，免得每次都回到同一格、後面的全卡住。</summary>
+    public static void SkipCurrentAfterError()
+    {
+        if (_currentSlot is not { } slot) return;
+        _currentSlot = null;
+        Slots.Skip(slot.ItemId, slot.Index);
+        NotifySkipped(slot.ItemId, slot.Index, "判斷擲骰選項時發生例外（上一行 Error）");
+    }
 
     // 跳過＝這一輪不再碰這一格（不擲、不放棄），由使用者自己在擲骰視窗處理。
     private static void NotifySkipped(uint itemId, uint index, string reason)
@@ -317,10 +330,10 @@ internal static class Roller
         {
             if (lootItem.Value is { Rarity: > 1, PriceLow: > 0, ClassJobCategory.RowId: > 0 })
             {
-                var gcSealValue = Svc.Data.Excel.GetSheet<GCSupplyDutyReward>()?.GetRow(lootItem.Value.LevelItem.RowId)
-                    .SealsExpertDelivery;
-
-                if (gcSealValue < LazyLoot.Config.RestrictionSealsAmnt)
+                // 品級超出軍票表＝這條限制不判，不擲例外卡住整輪。
+                if (LootData.TryGetExpertDeliverySeals(Svc.Data.GetExcelSheet<GCSupplyDutyReward>(),
+                        lootItem.Value.LevelItem.RowId, out var gcSealValue)
+                    && gcSealValue < LazyLoot.Config.RestrictionSealsAmnt)
                 {
                     if (LazyLoot.Config.DiagnosticsMode)
                         DuoLog.Debug(

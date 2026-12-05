@@ -1,4 +1,6 @@
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using Lumina.Excel;
+using Lumina.Excel.Sheets;
 using System.Collections.Generic;
 
 namespace LazyLoot;
@@ -58,6 +60,19 @@ public sealed class RollSlotTracker
         _hasLast = false;
         _last = default;
         Attempt = 0;
+    }
+}
+
+/// <summary>遊戲資料表查詢；查不到一律回 false，不擲例外。</summary>
+public static class LootData
+{
+    /// <summary>以裝備品級查軍票「專家籌備」可得數；品級超出表尾（改版新品級）回 false。</summary>
+    public static bool TryGetExpertDeliverySeals(ExcelSheet<GCSupplyDutyReward> sheet, uint itemLevel, out uint seals)
+    {
+        seals = 0;
+        if (!sheet.TryGetRow(itemLevel, out var row)) return false;
+        seals = row.SealsExpertDelivery;
+        return true;
     }
 }
 

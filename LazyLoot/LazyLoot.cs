@@ -489,6 +489,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         catch (Exception ex)
         {
             Svc.Log.Error(ex, "Something Wrong with rolling!");
+            Roller.SkipCurrentAfterError();
         }
     }
 
