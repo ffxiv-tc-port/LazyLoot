@@ -77,6 +77,31 @@ internal static class Utils
         if (!ImGui.BeginPopup(popupId))
             return;
 
+        try
+        {
+            DrawPopupList(state, popupTitle, getResults, getItemLabel, onSelect, renderItem, getTooltip, minWidth, listSize,
+                maxResults, debounceSeconds, inputMaxLength);
+        }
+        finally
+        {
+            ImGui.EndPopup();
+        }
+    }
+
+    private static void DrawPopupList<T>(
+        PopupListState<T> state,
+        string popupTitle,
+        Func<string, IEnumerable<T>> getResults,
+        Func<T, string> getItemLabel,
+        Action<T> onSelect,
+        Action<T>? renderItem,
+        Func<T, string?>? getTooltip,
+        float minWidth,
+        Vector2? listSize,
+        int maxResults,
+        float debounceSeconds,
+        int inputMaxLength)
+    {
         if (!string.IsNullOrEmpty(popupTitle))
         {
             ImGuiEx.TextCentered(popupTitle);
@@ -119,30 +144,19 @@ internal static class Utils
         ImGui.Dummy(new Vector2(0, 4));
 
         var childSize = listSize ?? new Vector2(width, 200);
+        var style = ImGui.GetStyle();
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, style.ItemSpacing with { Y = 6f });
         try
         {
-            var style = ImGui.GetStyle();
-            ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, style.ItemSpacing with { Y = 6f });
-            if (ImGui.BeginChild("##popupListResults", childSize, true))
+            // BeginChild 不論回傳值都要配一次 EndChild。
+            var childVisible = ImGui.BeginChild("##popupListResults", childSize, true);
+            try
             {
-                foreach (var item in state.CachedResults)
-                {
-                    renderItem?.Invoke(item);
-
-                    if (getTooltip != null && ImGui.IsItemHovered())
-                    {
-                        var tip = getTooltip(item);
-                        if (!string.IsNullOrEmpty(tip))
-                            ImGui.SetTooltip(tip);
-                    }
-
-                    var label = getItemLabel(item);
-                    if (!ImGui.Selectable(label)) continue;
-                    onSelect(item);
-                    ImGui.CloseCurrentPopup();
-                    break;
-                }
-
+                if (childVisible)
+                    DrawPopupListItems(state, getItemLabel, onSelect, renderItem, getTooltip);
+            }
+            finally
+            {
                 ImGui.EndChild();
             }
         }
@@ -150,8 +164,28 @@ internal static class Utils
         {
             ImGui.PopStyleVar();
         }
+    }
 
-        ImGui.EndPopup();
+    private static void DrawPopupListItems<T>(PopupListState<T> state, Func<T, string> getItemLabel, Action<T> onSelect,
+        Action<T>? renderItem, Func<T, string?>? getTooltip)
+    {
+        foreach (var item in state.CachedResults)
+        {
+            renderItem?.Invoke(item);
+
+            if (getTooltip != null && ImGui.IsItemHovered())
+            {
+                var tip = getTooltip(item);
+                if (!string.IsNullOrEmpty(tip))
+                    ImGui.SetTooltip(tip);
+            }
+
+            var label = getItemLabel(item);
+            if (!ImGui.Selectable(label)) continue;
+            onSelect(item);
+            ImGui.CloseCurrentPopup();
+            break;
+        }
     }
 
     private sealed class PopupListState<T>
