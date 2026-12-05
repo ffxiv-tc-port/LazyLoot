@@ -210,7 +210,7 @@ internal static class Roller
 
         if (lootItem == null)
         {
-            DuoLog.Debug($"Passing due to unknown item? Please give this ID to the developers: {itemId} [Unknown ID]");
+            DuoLog.Debug("Passing due to unknown item? Please give this ID to the developers: ?? [Unknown ID]".Loc(itemId));
             return RollResult.Passed;
         }
 
@@ -401,8 +401,8 @@ internal static class Roller
 
             if (LazyLoot.Config.RestrictionOtherJobItems && !canNeed)
             {
-                DuoLog.Debug(
-                    $@"{lootItem.Value.Name} has been passed due to not being an item to your current job ({Player.Object?.ClassJob.Value.Name}) [Pass Not For Job]");
+                DuoLog.Debug("?? has been passed due to not being an item to your current job (??) [Pass Not For Job]".Loc(
+                    lootItem.Value.Name.ToString(), Player.Object?.ClassJob.Value.Name.ToString() ?? "?"));
                 return RollResult.Passed;
             }
         }

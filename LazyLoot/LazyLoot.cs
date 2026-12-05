@@ -599,19 +599,19 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
     private static void NoticeLootCore(XivChatType type, SeString message)
     {
-        // 🔴 必須在外面用旗標擋掉：這條路徑每一句聊天都會走到，內插是先算再交給 log，
-        //    所以「等級關著就免費」不成立。共用「擲骰診斷記錄」這個開關，要調查時一起開。
-        if (Config.RollDiagnosticsLogging)
-            Svc.Log.Debug($"{type} {message}");
         // 週限偵測不受自動擲骰開關影響：FULF 關著時 /lazy 與按鈕也要被暫停擋住。
         var watchWeekly = Config is { RestrictionWeeklyLockoutItems: true, WeeklyLockoutDutyActive: false };
-        if (!Config.FulfEnabled && !watchWeekly) return;
+        var diagnostics = Config.RollDiagnosticsLogging;
+        if (!Config.FulfEnabled && !watchWeekly && !diagnostics) return;
 
         // 遊戲送 LogMessage 列時以該列的 LogKind 當聊天型別低 7 位（擲骰提示實測原始型別 2105＝0x800|57）
         // ⇒ 型別對不上的訊息不可能是這兩句，不必整則編碼。LogKind 從表讀、不寫死，比對前必須先遮罩。
         var logKind = (int)type & LogKindMask;
         var castYourLot = LoadLogMessage(CastYourLotMessage, ref _castYourLotRow, ref _castYourLotRowLoaded);
         var weeklyLockout = LoadLogMessage(WeeklyLockoutMessage, ref _weeklyLockoutRow, ref _weeklyLockoutRowLoaded);
+        // 共用「擲骰診斷記錄」開關，只記這裡會比對的兩種 LogKind；聊天文字當參數帶入（含大括號時當樣板會變形）。
+        if (diagnostics && (castYourLot?.LogKind == logKind || weeklyLockout?.LogKind == logKind))
+            Svc.Log.Debug("[LazyLoot] 聊天 type={Type}：{Message}", (int)type, message.TextValue);
         var maybeCastYourLot = Config.FulfEnabled && castYourLot?.LogKind == logKind;
         var maybeWeeklyLockout = watchWeekly && weeklyLockout?.LogKind == logKind;
         if (!maybeCastYourLot && !maybeWeeklyLockout) return;
@@ -679,7 +679,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         Config.Save();
         _weeklyPauseFulfNotified = false;
         CancelQueuedRoll("進入每週限制任務，擲骰暫停");
-        DuoLog.Debug("Weekly lockout duty detected! Rolling is temporarily suspended.");
+        DuoLog.Debug("Weekly lockout duty detected! Rolling is temporarily suspended.".Loc());
 
         return true;
     }
@@ -719,7 +719,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         Config.WeeklyLockoutDutyTerritoryId = 0;
         Config.Save();
         CancelQueuedRoll("每週限制任務暫停解除");
-        DuoLog.Debug("Weekly lockout duty suspension cleared.");
+        DuoLog.Debug("Weekly lockout duty suspension cleared.".Loc());
     }
 
     private static bool IsHighEndDutyTerritory(uint territoryId)
@@ -749,14 +749,14 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             switch (matches.Count)
             {
                 case 0:
-                    DuoLog.Debug($"No item found matching your search '{search}'.");
+                    DuoLog.Debug("No item found matching your search '??'.".Loc(search));
                     return;
                 case > 1:
                     {
                         Svc.Chat.Print(new SeString(new List<Payload>
                     {
                         new TextPayload(
-                            $"Found {matches.Count} entries for search '{search}'. Showing the first 5:")
+                            "Found ?? entries for search '??'. Showing the first 5:".Loc(matches.Count, search))
                     }));
 
                         foreach (var match in matches.Take(5))
@@ -785,7 +785,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
         if (itemId == 0)
         {
-            DuoLog.Error($"Invalid item id or name: '{idOrNameArg}'.");
+            DuoLog.Error("Invalid item id or name: '??'.".Loc(idOrNameArg));
             return;
         }
 
@@ -795,7 +795,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         var itemRow = itemSheet.GetRowOrDefault(itemId);
         if (itemRow is null)
         {
-            DuoLog.Error($"Invalid item id or name: '{idOrNameArg}'.");
+            DuoLog.Error("Invalid item id or name: '??'.".Loc(idOrNameArg));
             return;
         }
 
