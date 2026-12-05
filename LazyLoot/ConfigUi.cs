@@ -133,6 +133,7 @@ public class ConfigUi : Window, IDisposable
                     var casted = &item;
                     ImGui.PushID($"{casted->ItemId}");
                     Dalamud.Utility.Util.ShowStruct(casted);
+                    ImGui.PopID();
                 }
             }
         }

@@ -73,7 +73,6 @@
 		     且 obj/project.assets.json 的 ECommons 條目是 type=project。
 		     驗法 tools/fleet/ecommons_hardening_check.py。 -->
 		<ProjectReference Include="..\ECommons\ECommons\ECommons.csproj" />
-		<PackageReference Include="HtmlAgilityPack" Version="1.11.46" />
 		<ProjectReference Include="..\PunishLib\PunishLib\PunishLib.csproj" />
 		<Reference Include="FFXIVClientStructs">
 			<HintPath>$(DalamudLibPath)FFXIVClientStructs.dll</HintPath>

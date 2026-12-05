@@ -338,6 +338,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         Svc.Commands.RemoveHandler("/fulf");
 
         _lootButtonsUi?.Dispose();
+        _configUi?.Dispose();
         RollWatch.Disable();
         if (_rollWatchWindows != null)
         {

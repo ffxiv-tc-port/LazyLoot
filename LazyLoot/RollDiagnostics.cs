@@ -62,9 +62,6 @@ internal static class RollDiagnostics
         else Disable();
     }
 
-    /// <summary>目前是否正在記錄。指令與 UI 用來回報狀態。</summary>
-    internal static bool IsEnabled => _subscribed;
-
     private static void Enable()
     {
         if (_subscribed) return;
