@@ -205,7 +205,10 @@ internal static class Roller
     {
         var lootItem = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId);
 
-        UpdateFadedCopy(itemId, out var orchId);
+        // 褪色樂譜對應的正本只有這兩個限制會用到；兩個都關就不查 Recipe 表。
+        var orchId = LazyLoot.Config.RestrictionIgnoreItemUnlocked || LazyLoot.Config.RestrictionIgnoreFadedCopy
+            ? FadedCopyTarget(itemId)
+            : 0;
 
         if (lootItem == null)
         {
@@ -232,7 +235,7 @@ internal static class Roller
         }
 
         // This checks for faded orchestrion rolls and if their actual orchestrion roll is unlocked, by either all or specific selection
-        if (orchId.Count > 0 && orchId.All(IsItemUnlocked))
+        if (orchId != 0 && IsItemUnlocked(orchId))
         {
             if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreItemUnlocked,
                     LazyLoot.Config.RestrictionAllUnlockablesOnlyUntradeables, lootItem))
@@ -424,25 +427,31 @@ internal static class Roller
             ? name
             : classJobId.ToString();
 
-    public static void UpdateFadedCopy(uint itemId, out List<uint> orchId)
+    // 道具 id → 它是褪色樂譜時對應的正本 id（0＝不是褪色樂譜或找不到配方）。遊戲資料一次載入內不變，所以快取。
+    private static readonly Dictionary<uint, uint> FadedCopyTargets = [];
+
+    public static uint FadedCopyTarget(uint itemId)
     {
-        orchId = new List<uint>();
+        if (FadedCopyTargets.TryGetValue(itemId, out var cached)) return cached;
+
+        uint target = 0;
         var lumina = Svc.Data.GetExcelSheet<Item>().GetRowOrDefault(itemId);
-        if (lumina != null)
-            if (lumina.Value.FilterGroup == 12 && lumina.Value.ItemUICategory.RowId == 94)
+        if (lumina is { FilterGroup: 12, ItemUICategory.RowId: 94 })
+        {
+            var recipe = Svc.Data.GetExcelSheet<Recipe>()
+                .Where(x => x.Ingredient.Any(y => y.RowId == lumina.Value.RowId)).Select(x => x.ItemResult.Value)
+                .FirstOrDefault();
+            if (recipe.RowId != 0)
             {
-                var recipe = Svc.Data.GetExcelSheet<Recipe>()
-                    ?.Where(x => x.Ingredient.Any(y => y.RowId == lumina.Value.RowId)).Select(x => x.ItemResult.Value)
-                    .FirstOrDefault();
-                if (recipe != null)
-                {
-                    if (LazyLoot.Config.DiagnosticsMode)
-                        DuoLog.Debug(
-                            $"Updating Faded Copy {lumina.Value.Name} ({itemId}) to Non-Faded {recipe.Value.Name} ({recipe.Value.RowId})");
-                    orchId.Add(recipe.Value.RowId);
-                    return;
-                }
+                if (LazyLoot.Config.DiagnosticsMode)
+                    DuoLog.Debug(
+                        $"Updating Faded Copy {lumina.Value.Name} ({itemId}) to Non-Faded {recipe.Name} ({recipe.RowId})");
+                target = recipe.RowId;
             }
+        }
+
+        FadedCopyTargets[itemId] = target;
+        return target;
     }
 
     private static RollResult ResultMerge(params RollResult[] results)
