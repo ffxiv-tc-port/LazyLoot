@@ -125,6 +125,13 @@ internal static unsafe class RollWatch
             SyncSlots();
             if (!Ledger.Active) return;
 
+            foreach (var t in templates)
+            {
+                if (t.Kind != RollChatKind.Award || t.LogKind != logKind) continue;
+                Ledger.CountAwardKindMessage(logKind);
+                break;
+            }
+
             var pieces = RollChatPieces.FromSeString(message, p => p.World.RowId, WorldNameOf);
             RefreshRoster(false);
             var isRollKind = false;

@@ -106,6 +106,7 @@ public sealed class RollLedger
 
     private int _results, _awards, _unparsed, _whoUnresolved, _itemUnmatched, _playerLinks, _itemLinks, _events;
     private int _viaLink, _viaNameWorld, _viaName;
+    private int _awardKindMessages, _awardLogKind = -1;
     private long _sessionStartMs;
 
     public bool Active { get; private set; }
@@ -162,6 +163,17 @@ public sealed class RollLedger
     public void CountUnparsed()
     {
         if (Active) _unparsed++;
+    }
+
+    /// <summary>
+    /// 分配訊息那個 LogKind 的聊天則數（不論解不解得出來）：分配解析失敗不算進「解析失敗」，
+    /// 這一欄才看得出「分配樣板從沒命中」是沒收到這類訊息、還是收到了卻對不上。
+    /// </summary>
+    public void CountAwardKindMessage(int logKind)
+    {
+        if (!Active) return;
+        _awardKindMessages++;
+        _awardLogKind = logKind;
     }
 
     /// <param name="roster">入帳當下的名單：擲骰／開獎者不在名單上就記成「名單外的人」（只在這裡判定，BuildView 不改狀態）。</param>
@@ -362,7 +374,7 @@ public sealed class RollLedger
 
         return $"本輪 {_slotsSeen.Count} 件、{(nowMs - _sessionStartMs) / 1000} 秒；擲骰通知 {_marks.Count} 則"
                + $"（比該物品第一則開獎／分配早 ≥{EarlyMarginMs / 1000} 秒：{early}、開獎前 {EarlyMarginMs / 1000} 秒內或之後：{burst}、該物品沒看到開獎：{noReveal}）"
-               + $"、開獎 {_results} 則、分配 {_awards} 則；事件 {_events} 則中帶玩家連結 {_playerLinks}、帶物品連結 {_itemLinks}"
+               + $"、開獎 {_results} 則、分配 {_awards} 則（分配類 LogKind {(_awardLogKind < 0 ? "?" : _awardLogKind.ToString())} 訊息 {_awardKindMessages} 則）；事件 {_events} 則中帶玩家連結 {_playerLinks}、帶物品連結 {_itemLinks}"
                + $"、對不上名單 {_whoUnresolved}、對不上拾取清單 {_itemUnmatched}；擲骰類訊息解析失敗 {_unparsed} 則"
                + $"；認出擲骰者：玩家連結 {_viaLink}、名單名字＋伺服器 {_viaNameWorld}、名單只有名字 {_viaName}";
     }
@@ -376,6 +388,8 @@ public sealed class RollLedger
         _outsiders.Clear();
         _results = _awards = _unparsed = _whoUnresolved = _itemUnmatched = _playerLinks = _itemLinks = _events = 0;
         _viaLink = _viaNameWorld = _viaName = 0;
+        _awardKindMessages = 0;
+        _awardLogKind = -1;
         Active = false;
         Version++;
     }
