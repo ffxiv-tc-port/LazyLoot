@@ -45,6 +45,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     // 下一次可以擲骰的時刻（Environment.TickCount64，毫秒；與擲骰名單同一個單調時鐘）。
     private static long _nextRollAtMs;
     static RollResult _rollOption = RollResult.UnAwarded;
+    // 這一輪是使用者親手開始的（/lazy、按鈕）還是 FULF 自動開始的；只影響 0 件時要不要回話。
+    private static bool _rollIsManual;
     private static readonly RollTally Tally = new();
     private static bool _rollFunctionMissingNotified;
     private static bool _weeklyPauseFulfNotified;
@@ -388,6 +390,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
         if (RejectWhileWeeklyPaused()) return;
         _rollOption = RollArray[res];
+        _rollIsManual = true;
     }
 
     /// <summary>Queues a roll on the current loot, same as /lazy need | greed | pass. Framework thread only.</summary>
@@ -395,6 +398,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     {
         if (RejectWhileWeeklyPaused()) return;
         _rollOption = result;
+        _rollIsManual = true;
     }
 
     // 使用者親手下的擲骰（指令、按鈕）每次都回一行，讓他知道為什麼沒動。
@@ -498,6 +502,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
                     break;
                 default:
                     if (Tally.Total > 0) ShowResult(Tally.Need, Tally.Greed, Tally.Pass);
+                    else if (RollTally.ShouldReportNothingToRoll(Tally.Total, _rollIsManual))
+                        ChatNotice("There is no loot waiting to be rolled on right now.".Loc());
                     break;
             }
 
@@ -522,6 +528,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     private static void EndRound()
     {
         _rollOption = RollResult.UnAwarded;
+        _rollIsManual = false;
         Tally.Clear();
         Roller.Clear();
     }
@@ -632,6 +639,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             .Next((int)(Config.FulfMinRollDelayInSeconds * 1000),
                 (int)(Config.FulfMaxRollDelayInSeconds * 1000));
         _rollOption = RollArray[Config.FulfRoll];
+        _rollIsManual = false;
     }
 
     // 列文字本次遊戲內不變（資料語言不能中途切換）⇒ 第一次用到才抽、之後每則聊天只比字串；null＝該列不存在。

@@ -209,6 +209,9 @@ public sealed class RollTally
     public int Pass { get; private set; }
     public int Total => Need + Greed + Pass;
 
+    /// <summary>本輪 0 件：使用者親手下的（/lazy、按鈕）要回一行「沒有可擲的」，FULF 自動開始的保持安靜。</summary>
+    public static bool ShouldReportNothingToRoll(int total, bool manual) => manual && total == 0;
+
     public void Record(uint itemId, uint index, RollResult option)
     {
         var category = Category(option);
