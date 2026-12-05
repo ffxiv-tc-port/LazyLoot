@@ -8,6 +8,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Lumina.Excel.Sheets;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace LazyLoot;
 
@@ -88,7 +89,9 @@ internal static unsafe class RollWatch
         }
     }
 
-    /// <summary>呼叫端先 <see cref="RollLedger.BuildView"/>（它更新「看到名單外的人」）再問。</summary>
+    /// <summary>名單內容（含讀取失敗旗標）有變才 +1；UI 依此與帳本版本決定要不要重建畫面資料。</summary>
+    internal static int RosterVersion { get; private set; }
+
     internal static RosterHealth RosterHealth
         => _rosterReadFailed ? RosterHealth.Unavailable : RollWatchLogic.Health(_roster.Count, Ledger.SawOutsider);
 
@@ -131,7 +134,7 @@ internal static unsafe class RollWatch
                 isRollKind |= t.Kind != RollChatKind.Award;
                 var ev = RollChatParser.Parse(t, pieces, _roster, _localWorldId);
                 if (ev == null) continue;
-                Ledger.Record(ev, NowMs);
+                Ledger.Record(ev, NowMs, _roster);
                 return;
             }
 
@@ -258,6 +261,7 @@ internal static unsafe class RollWatch
         _rosterAtMs = now;
 
         var roster = new List<RosterEntry>();
+        var wasReadFailed = _rosterReadFailed;
         _rosterFromParty = _rosterFromCrossRealm = _rosterFromAlliance = 0;
         _rosterReadFailed = false;
         try
@@ -265,7 +269,7 @@ internal static unsafe class RollWatch
             var local = Svc.Objects.LocalPlayer;
             if (local == null)
             {
-                _roster = roster;
+                PublishRoster(roster, wasReadFailed);
                 return;
             }
 
@@ -289,7 +293,15 @@ internal static unsafe class RollWatch
             }
         }
 
+        PublishRoster(roster, wasReadFailed);
+    }
+
+    // 內容沒變就沿用舊清單、不換版本：UI 只在版本變時重建，每秒重讀名單不該讓它每秒重建。
+    private static void PublishRoster(List<RosterEntry> roster, bool wasReadFailed)
+    {
+        if (wasReadFailed == _rosterReadFailed && roster.SequenceEqual(_roster)) return;
         _roster = roster;
+        RosterVersion++;
     }
 
     /// <summary>只有計數與來源，不含角色名。</summary>

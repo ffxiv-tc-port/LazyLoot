@@ -21,18 +21,41 @@ namespace LazyLoot;
 public unsafe class RollWatchUi : Window
 {
     private const string LootAddonName = "NeedGreed";
-    private const long ViewRefreshMs = 250;
 
     private readonly bool _docked;
     private Vector2 _position;
     private Vector2 _pivot;
 
-    private sealed record ItemLines(string Header, string Counts, string? Rolled, string? Waiting, WaitingShown WaitingShown, bool SelfPassed, long AgeMs);
+    // 「已等 N 秒」那段字每秒只重組一次；其餘欄位只在重建時算。
+    private sealed class ItemLines(string header, int done, int listed, long firstSeenMs, string? rolled, string? waiting, WaitingShown waitingShown, bool selfPassed)
+    {
+        public readonly string Header = header;
+        public readonly int Done = done;
+        public readonly int Listed = listed;
+        public readonly long FirstSeenMs = firstSeenMs;
+        public readonly string? Rolled = rolled;
+        public readonly string? Waiting = waiting;
+        public readonly WaitingShown WaitingShown = waitingShown;
+        public readonly bool SelfPassed = selfPassed;
+        private long _countsSecond = -1;
+        private string _counts = string.Empty;
+
+        public string Counts(long nowMs)
+        {
+            var seconds = Math.Max(0, nowMs - FirstSeenMs) / 1000;
+            if (seconds == _countsSecond) return _counts;
+            _countsSecond = seconds;
+            _counts = "rolled ??/??, ??s".Loc(Done, Listed, seconds);
+            return _counts;
+        }
+    }
 
     private List<ItemLines> _lines = [];
     private RosterHealth _rosterHealth;
+    // 重建條件：帳本或名單換了版本、或到了開獎後 5 秒退路的時刻；初值讓第一次一定重建。
     private int _viewVersion = -1;
-    private long _viewAtMs = long.MinValue;
+    private int _rosterVersion = -1;
+    private long _nextSettleDueMs = long.MaxValue;
     private int _closedSessionId = -1;
     private bool _seenOpen = true;
 
@@ -83,6 +106,7 @@ public unsafe class RollWatchUi : Window
 
         var lootOpen = TryGetLootWindowRect(out var addonPos, out var addonSize);
         if (_docked != lootOpen) return false;
+        if (!_docked && !LazyLoot.Config.ShowRollWatchFloating && !RollWatch.ForceFloating) return false;
 
         RefreshView();
         if (_lines.Count == 0) return false;
@@ -108,11 +132,11 @@ public unsafe class RollWatchUi : Window
             return true;
         }
 
-        if (!LazyLoot.Config.ShowRollWatchFloating && !RollWatch.ForceFloating) return false;
         if (RollWatch.ForceFloating) return true;
         var delayMs = Math.Max(0, LazyLoot.Config.RollWatchFloatingDelaySeconds) * 1000L;
+        var now = RollWatch.NowMs;
         foreach (var line in _lines)
-            if (line.AgeMs >= delayMs) return true;
+            if (now - line.FirstSeenMs >= delayMs) return true;
         return false;
     }
 
@@ -149,21 +173,22 @@ public unsafe class RollWatchUi : Window
         }
 
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + maxWidth);
+        var now = RollWatch.NowMs;
         foreach (var line in _lines)
         {
             ImGui.Separator();
-            DrawItem(line);
+            DrawItem(line, now);
         }
 
         ImGui.PopTextWrapPos();
     }
 
-    private void DrawItem(ItemLines line)
+    private void DrawItem(ItemLines line, long nowMs)
     {
         ImGui.TextUnformatted(line.Header);
         var headerHovered = ImGui.IsItemHovered();
         ImGui.SameLine();
-        ImGui.TextColored(ImGuiColors.DalamudGrey, line.Counts);
+        ImGui.TextColored(ImGuiColors.DalamudGrey, line.Counts(nowMs));
         headerHovered |= ImGui.IsItemHovered();
 
         if (line.Rolled != null)
@@ -198,19 +223,20 @@ public unsafe class RollWatchUi : Window
             : "Your character could not be read yet (for example while changing areas).".Loc();
     }
 
-    private static ItemLines ToLines(RollWatchItem item, RosterHealth health)
+    private static ItemLines ToLines(RollWatchItem item, RosterHealth health, long nowMs)
     {
         var copies = item.Copies > 1 ? $" ×{item.Copies}" : string.Empty;
         var done = item.Rolled.Count(r => r.Count >= item.Copies);
         var listed = item.Rolled.Select(r => r.Id).Concat(item.Waiting.Select(w => w.Id)).Distinct().Count();
         return new ItemLines(
             item.Name + copies,
-            "rolled ??/??, ??s".Loc(done, listed, item.AgeMs / 1000),
+            done,
+            listed,
+            nowMs - item.AgeMs,
             item.Rolled.Count > 0 ? "Rolled: ??".Loc(Join(item.Rolled, item.Copies)) : null,
             item.Waiting.Count > 0 ? "Not seen rolling (or passed): ??".Loc(Join(item.Waiting, item.Copies)) : null,
             RollWatchLogic.Waiting(item, health),
-            item.Self == SelfRollState.Passed,
-            item.AgeMs);
+            item.Self == SelfRollState.Passed);
     }
 
     private static string Join(List<RollWatchMember> members, int copies)
@@ -224,13 +250,14 @@ public unsafe class RollWatchUi : Window
     {
         var now = RollWatch.NowMs;
         var ledger = RollWatch.State;
-        if (ledger.Version == _viewVersion && now - _viewAtMs < ViewRefreshMs) return;
         var roster = RollWatch.Roster;
+        if (ledger.Version == _viewVersion && RollWatch.RosterVersion == _rosterVersion && now < _nextSettleDueMs) return;
         var items = ledger.BuildView(roster, now);
         _rosterHealth = RollWatch.RosterHealth;
-        _lines = items.Select(i => ToLines(i, _rosterHealth)).ToList();
+        _lines = items.Select(i => ToLines(i, _rosterHealth, now)).ToList();
         _viewVersion = ledger.Version;
-        _viewAtMs = now;
+        _rosterVersion = RollWatch.RosterVersion;
+        _nextSettleDueMs = ledger.NextSettleDueMs(now);
     }
 
     private static bool TryGetLootWindowRect(out Vector2 pos, out Vector2 size)

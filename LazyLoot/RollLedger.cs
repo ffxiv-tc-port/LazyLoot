@@ -164,7 +164,8 @@ public sealed class RollLedger
         if (Active) _unparsed++;
     }
 
-    public void Record(RollChatEvent ev, long nowMs)
+    /// <param name="roster">入帳當下的名單：擲骰／開獎者不在名單上就記成「名單外的人」（只在這裡判定，BuildView 不改狀態）。</param>
+    public void Record(RollChatEvent ev, long nowMs, IReadOnlyList<RosterEntry> roster)
     {
         if (!Active) return;
         _events++;
@@ -181,6 +182,9 @@ public sealed class RollLedger
         var key = ResolveKey(ev);
         if (!_items.TryGetValue(key, out var st) || st.Copies == 0) _itemUnmatched++;
         st ??= GetOrAdd(key, nowMs);
+
+        if (ev.Kind != RollChatKind.Award && !IsOnRoster(ev.Who, roster))
+            _outsiders.Add(ev.Who);
 
         switch (ev.Kind)
         {
@@ -255,7 +259,6 @@ public sealed class RollLedger
             {
                 if (credited.Contains(id)) continue;
                 credited.Add(id);
-                _outsiders.Add(id);
                 item.Rolled.Add(new RollWatchMember
                 {
                     Id = id,
@@ -268,6 +271,30 @@ public sealed class RollLedger
         }
 
         return view;
+    }
+
+    /// <summary>
+    /// 不靠新訊息、只因時間過去而會改變 <see cref="BuildView"/> 結果的最早時刻（開獎後 5 秒的退路）；沒有＝long.MaxValue。
+    /// </summary>
+    public long NextSettleDueMs(long nowMs)
+    {
+        var next = long.MaxValue;
+        if (!Active) return next;
+        foreach (var st in _items.Values)
+        {
+            if (st.Copies == 0 || st.AllAwarded || st.Awards != 0 || st.Results.Count == 0) continue;
+            var due = st.LastResultMs + SettleAfterResultMs;
+            if (due > nowMs && due < next) next = due;
+        }
+
+        return next;
+    }
+
+    private static bool IsOnRoster(RollerId who, IReadOnlyList<RosterEntry> roster)
+    {
+        foreach (var member in roster)
+            if (who.SameAs(member.Id)) return true;
+        return false;
     }
 
     private static int CountFor(ItemState st, RollerId member, HashSet<RollerId> credited)
