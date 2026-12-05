@@ -32,9 +32,6 @@ internal static class RollDiagnostics
     /// <summary>log 前綴，之後 grep 用。</summary>
     private const string Prefix = "[RollDiag]";
 
-    /// <summary>聊天型別的低 7 位元是 LogKind，其餘位元是來源／目標。</summary>
-    private const int LogKindMask = 0x7F;
-
     /// <summary>
     /// 擲骰結果訊息的 LogKind：台服 LogMessage 表上只有「擲出 N 點」LM1231、「擲骰」LM5180 這兩列是 65。
     /// </summary>
@@ -93,7 +90,7 @@ internal static class RollDiagnostics
         ref bool isHandled)
     {
         var rawType = (int)type;
-        var logKind = rawType & LogKindMask;
+        var logKind = rawType & LootSlot.LogKindMask;
         if (logKind is not (RollLogKind or CastLotLogKind)) return;
 
         var senderCopy = sender;
@@ -207,15 +204,12 @@ internal static class RollDiagnostics
             // Span 索引取值會複製一份結構出來，之後不再碰原生記憶體。
             var item = span[i];
 
-            // 與 Roller.GetNextLootItem 相同的空槽判定。
-            if (item.ChestObjectId is 0 or 0xE0000000) continue;
-            if (item.ItemId == 0) continue;
+            if (LootSlot.IsEmpty(item.ChestObjectId, item.ItemId)) continue;
 
             occupied++;
 
-            // Roller 也是這樣把 HQ 偏移還原成本體 id 的。
             var rawId = item.ItemId;
-            var baseId = rawId >= 1000000 ? rawId - 1000000 : rawId;
+            var baseId = LootSlot.BaseItemId(rawId);
 
             var isPending = item.RollResult == RollResult.UnAwarded
                             && item.RollState is not (RollState.Rolled
@@ -224,7 +218,7 @@ internal static class RollDiagnostics
             if (isPending) pending++;
 
             if (slots.Length > 0) slots.Append(' ');
-            slots.Append($"#{i}:item={baseId}{(rawId >= 1000000 ? "(HQ)" : string.Empty)}")
+            slots.Append($"#{i}:item={baseId}{(LootSlot.IsHq(rawId) ? "(HQ)" : string.Empty)}")
                  .Append($",state={item.RollState}({(byte)item.RollState})")
                  .Append($",result={item.RollResult}")
                  .Append($",rollValue={item.RollValue}")

@@ -121,6 +121,23 @@ public static class RestrictionLookup
     }
 }
 
+/// <summary>拾取清單一格與聊天型別的共用判定（擲骰、擲骰名單、診斷三處共用，改一處就全改）。</summary>
+public static class LootSlot
+{
+    /// <summary>聊天型別的低 7 位元是 LogKind，其餘位元是來源／目標（Dalamud 傳進來的是未遮罩的原始值）。</summary>
+    public const int LogKindMask = 0x7F;
+
+    /// <summary>拾取清單裡 HQ 道具的 id 加了這個偏移；查表要先去掉。</summary>
+    public const uint HqOffset = 1_000_000;
+
+    /// <summary>沒有寶箱（0 或 0xE0000000）或沒有道具＝空格。</summary>
+    public static bool IsEmpty(uint chestObjectId, uint rawItemId) => chestObjectId is 0 or 0xE0000000 || rawItemId == 0;
+
+    public static bool IsHq(uint rawItemId) => rawItemId >= HqOffset;
+
+    public static uint BaseItemId(uint rawItemId) => IsHq(rawItemId) ? rawItemId - HqOffset : rawItemId;
+}
+
 /// <summary>/lazy 與 /fulf 的參數：只看第一個字、整個字比對、不分大小寫（none、passall 之類不會被當成 on／pass）。</summary>
 public static class CommandArgs
 {

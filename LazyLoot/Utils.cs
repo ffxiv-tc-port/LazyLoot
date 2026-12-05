@@ -4,8 +4,10 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using ECommons;
 using ECommons.ImGuiMethods;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace LazyLoot;
 
@@ -16,6 +18,25 @@ internal static class Utils
     public static unsafe int GetPlayerIlevel()
     {
         return UIState.Instance()->CurrentItemLevel;
+    }
+
+    /// <summary>
+    /// 遊戲擲骰視窗（NeedGreed）在螢幕上的位置與大小（已加上主視窗原點）。指標只在這一次呼叫裡讀，只回傳座標。
+    /// 讀欄位而不呼叫原生 GetScaledWidth／Height：這裡不會呼叫到 null 函式指標。
+    /// </summary>
+    public static unsafe bool TryGetLootWindowRect(out Vector2 pos, out Vector2 size)
+    {
+        pos = size = Vector2.Zero;
+        if (!GenericHelpers.TryGetAddonByName<AtkUnitBase>("NeedGreed", out var addon)) return false;
+        if (!GenericHelpers.IsAddonReady(addon) || addon->RootNode == null) return false;
+
+        var width = addon->RootNode->Width * addon->Scale;
+        var height = addon->RootNode->Height * addon->Scale;
+        if (width <= 0 || height <= 0) return false;
+
+        pos = ImGuiHelpers.MainViewport.Pos + new Vector2(addon->X, addon->Y);
+        size = new Vector2(width, height);
+        return true;
     }
 
 

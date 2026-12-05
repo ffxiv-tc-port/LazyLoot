@@ -16,11 +16,10 @@ namespace LazyLoot;
 /// <summary>
 /// 擲骰名單視窗。兩個實例：貼在遊戲拾取視窗（NeedGreed）旁邊的、以及拾取視窗沒開時的浮動小窗。
 /// 浮動小窗只在有戰利品擱置超過設定秒數（或 /lazy rolls）時出現，避免每次拾取都跳出來。
-/// 拾取視窗的指標只在 DrawConditions 那一幀讀，只保留螢幕座標。
+/// 拾取視窗只透過 <see cref="Utils.TryGetLootWindowRect"/> 讀，只保留螢幕座標。
 /// </summary>
 public unsafe class RollWatchUi : Window
 {
-    private const string LootAddonName = "NeedGreed";
 
     private readonly bool _docked;
     private Vector2 _position;
@@ -104,7 +103,7 @@ public unsafe class RollWatchUi : Window
         if (LazyLoot.Config is not { ShowRollWatch: true }) return false;
         if (!RollWatch.State.Active) return false;
 
-        var lootOpen = TryGetLootWindowRect(out var addonPos, out var addonSize);
+        var lootOpen = Utils.TryGetLootWindowRect(out var addonPos, out var addonSize);
         if (_docked != lootOpen) return false;
         if (!_docked && !LazyLoot.Config.ShowRollWatchFloating && !RollWatch.ForceFloating) return false;
 
@@ -258,20 +257,5 @@ public unsafe class RollWatchUi : Window
         _viewVersion = ledger.Version;
         _rosterVersion = RollWatch.RosterVersion;
         _nextSettleDueMs = ledger.NextSettleDueMs(now);
-    }
-
-    private static bool TryGetLootWindowRect(out Vector2 pos, out Vector2 size)
-    {
-        pos = size = Vector2.Zero;
-        if (!GenericHelpers.TryGetAddonByName<AtkUnitBase>(LootAddonName, out var addon)) return false;
-        if (!GenericHelpers.IsAddonReady(addon) || addon->RootNode == null || !addon->IsVisible) return false;
-
-        var width = addon->RootNode->Width * addon->Scale;
-        var height = addon->RootNode->Height * addon->Scale;
-        if (width <= 0 || height <= 0) return false;
-
-        pos = ImGuiHelpers.MainViewport.Pos + new Vector2(addon->X, addon->Y);
-        size = new Vector2(width, height);
-        return true;
     }
 }

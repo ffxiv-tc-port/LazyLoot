@@ -42,7 +42,8 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     private static IDtrBarEntry _dtrEntry;
     private static (bool Enabled, int Roll, bool Locked)? _dtrShownKey;
 
-    static DateTime _nextRollTime = DateTime.Now;
+    // 下一次可以擲骰的時刻（Environment.TickCount64，毫秒；與擲骰名單同一個單調時鐘）。
+    private static long _nextRollAtMs;
     static RollResult _rollOption = RollResult.UnAwarded;
     private static readonly RollTally Tally = new();
     private static bool _rollFunctionMissingNotified;
@@ -54,8 +55,6 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
     private const uint CastYourLotMessage = 5194;
     private const uint WeeklyLockoutMessage = 4234;
-    // 聊天型別的低 7 位元是 LogKind，其餘位元是來源／目標（Dalamud 傳進來的是未遮罩的原始值）。
-    private const int LogKindMask = 0x7F;
     private readonly record struct LogMessageRow(string Text, int LogKind);
     private static LogMessageRow? _castYourLotRow, _weeklyLockoutRow;
     private static bool _castYourLotRowLoaded, _weeklyLockoutRowLoaded;
@@ -479,16 +478,16 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     private static void RollLoot()
     {
         if (_rollOption == RollResult.UnAwarded) return;
-        if (DateTime.Now < _nextRollTime) return;
+        if (Environment.TickCount64 < _nextRollAtMs) return;
 
         //No rolling in cutscene.
         if (Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent]) return;
 
         try
         {
-            _nextRollTime = DateTime.Now.AddMilliseconds(Math.Max(1500, new Random()
+            _nextRollAtMs = Environment.TickCount64 + Math.Max(1500, Random.Shared
                 .Next((int)(Config.MinRollDelayInSeconds * 1000),
-                    (int)(Config.MaxRollDelayInSeconds * 1000))));
+                    (int)(Config.MaxRollDelayInSeconds * 1000)));
 
             switch (Roller.RollOneItem(_rollOption, Tally))
             {
@@ -602,7 +601,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
         // 遊戲送 LogMessage 列時以該列的 LogKind 當聊天型別低 7 位（擲骰提示實測原始型別 2105＝0x800|57）
         // ⇒ 型別對不上的訊息不可能是這兩句，不必整則編碼。LogKind 從表讀、不寫死，比對前必須先遮罩。
-        var logKind = (int)type & LogKindMask;
+        var logKind = (int)type & LootSlot.LogKindMask;
         var castYourLot = LoadLogMessage(CastYourLotMessage, ref _castYourLotRow, ref _castYourLotRowLoaded);
         var weeklyLockout = LoadLogMessage(WeeklyLockoutMessage, ref _weeklyLockoutRow, ref _weeklyLockoutRowLoaded);
         // 共用「擲骰診斷記錄」開關，只記這裡會比對的兩種 LogKind；聊天文字當參數帶入（含大括號時當樣板會變形）。
@@ -629,9 +628,9 @@ public class LazyLoot : IDalamudPlugin, IDisposable
             return;
         }
 
-        _nextRollTime = DateTime.Now.AddMilliseconds(new Random()
+        _nextRollAtMs = Environment.TickCount64 + Random.Shared
             .Next((int)(Config.FulfMinRollDelayInSeconds * 1000),
-                (int)(Config.FulfMaxRollDelayInSeconds * 1000)));
+                (int)(Config.FulfMaxRollDelayInSeconds * 1000));
         _rollOption = RollArray[Config.FulfRoll];
     }
 

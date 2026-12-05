@@ -194,6 +194,24 @@ internal static class Roller
             : $"#{contentFinderConditionId}";
     }
 
+    // 已解鎖就放棄的各類道具：設定、只限不可交易、ItemAction 類型、診斷訊息裡的設定名與標籤。順序＝原本逐段判斷的順序。
+    private readonly record struct UnlockRule(
+        Func<Configuration, bool> Enabled,
+        Func<Configuration, bool> OnlyUntradeable,
+        uint ActionType,
+        string Setting,
+        string Tag);
+
+    private static readonly UnlockRule[] UnlockRules =
+    [
+        new(c => c.RestrictionIgnoreMounts, c => c.RestrictionMountsOnlyUntradeables, 1322, "Pass on unlocked mounts", "Pass Unlocked Mounts"),
+        new(c => c.RestrictionIgnoreMinions, c => c.RestrictionMinionsOnlyUntradeables, 853, "Pass on unlocked minions", "Pass Unlocked Minions"),
+        new(c => c.RestrictionIgnoreBardings, c => c.RestrictionBardingsOnlyUntradeables, 1013, "Pass on unlocked bardings", "Pass Unlocked Bardings"),
+        new(c => c.RestrictionIgnoreEmoteHairstyle, c => c.RestrictionEmoteHairstyleOnlyUntradeables, 2633, "Pass on unlocked emotes and hairstyles", "Pass Unlocked Emote/Hairstyle"),
+        new(c => c.RestrictionIgnoreTripleTriadCards, c => c.RestrictionTripleTriadCardsOnlyUntradeables, 3357, "Pass on unlocked triple triad cards", "Pass Unlocked Cards"),
+        new(c => c.RestrictionIgnoreOrchestrionRolls, c => c.RestrictionOrchestrionRollsOnlyUntradeables, 25183, "Pass on unlocked orchestrion rolls", "Pass Unlocked Orchestrions"),
+    ];
+
     private static bool ShouldPassUnlockable(bool restriction, bool onlyUntradeable, Item? item)
     {
         return restriction && (!onlyUntradeable || onlyUntradeable && item!.Value.IsUntradable);
@@ -266,63 +284,15 @@ internal static class Roller
                 return RollResult.Passed;
             }
 
-            if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreMounts,
-                    LazyLoot.Config.RestrictionMountsOnlyUntradeables, lootItem) &&
-                lootItem.Value.ItemAction.Value.Type == 1322)
+            foreach (var rule in UnlockRules)
             {
-                if (diag)
-                    DuoLog.Debug(
-                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked mounts"" enabled. [Pass Unlocked Mounts]");
-                return RollResult.Passed;
-            }
+                if (!ShouldPassUnlockable(rule.Enabled(LazyLoot.Config), rule.OnlyUntradeable(LazyLoot.Config), lootItem) ||
+                    lootItem.Value.ItemAction.Value.Type != rule.ActionType)
+                    continue;
 
-            if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreMinions,
-                    LazyLoot.Config.RestrictionMinionsOnlyUntradeables, lootItem) &&
-                lootItem.Value.ItemAction.Value.Type == 853)
-            {
                 if (diag)
                     DuoLog.Debug(
-                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked minions"" enabled. [Pass Unlocked Minions]");
-                return RollResult.Passed;
-            }
-
-            if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreBardings,
-                    LazyLoot.Config.RestrictionBardingsOnlyUntradeables, lootItem) &&
-                lootItem.Value.ItemAction.Value.Type == 1013)
-            {
-                if (diag)
-                    DuoLog.Debug(
-                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked bardings"" enabled. [Pass Unlocked Bardings]");
-                return RollResult.Passed;
-            }
-
-            if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreEmoteHairstyle,
-                    LazyLoot.Config.RestrictionEmoteHairstyleOnlyUntradeables, lootItem) &&
-                lootItem.Value.ItemAction.Value.Type == 2633)
-            {
-                if (diag)
-                    DuoLog.Debug(
-                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked emotes and hairstyles"" enabled. [Pass Unlocked Emote/Hairstyle]");
-                return RollResult.Passed;
-            }
-
-            if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreTripleTriadCards,
-                    LazyLoot.Config.RestrictionTripleTriadCardsOnlyUntradeables, lootItem) &&
-                lootItem.Value.ItemAction.Value.Type == 3357)
-            {
-                if (diag)
-                    DuoLog.Debug(
-                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked triple triad cards"" enabled. [Pass Unlocked Cards]");
-                return RollResult.Passed;
-            }
-
-            if (ShouldPassUnlockable(LazyLoot.Config.RestrictionIgnoreOrchestrionRolls,
-                    LazyLoot.Config.RestrictionOrchestrionRollsOnlyUntradeables, lootItem) &&
-                lootItem.Value.ItemAction.Value.Type == 25183)
-            {
-                if (diag)
-                    DuoLog.Debug(
-                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""Pass on unlocked orchestrion rolls"" enabled. [Pass Unlocked Orchestrions]");
+                        $@"{lootItem.Value.Name} has been passed due to being unlocked and you have ""{rule.Setting}"" enabled. [{rule.Tag}]");
                 return RollResult.Passed;
             }
         }
@@ -461,10 +431,9 @@ internal static class Roller
         {
             loot = span[(int)i];
 
-            if (loot.ItemId >= 1000000)
-                loot.ItemId -= 1000000;
-            if (loot.ChestObjectId is 0 or 0xE0000000)
+            if (LootSlot.IsEmpty(loot.ChestObjectId, loot.ItemId))
                 continue;
+            loot.ItemId = LootSlot.BaseItemId(loot.ItemId);
             if (Slots.IsSkipped(loot.ItemId, i))
                 continue;
             if (loot.RollResult != RollResult.UnAwarded)

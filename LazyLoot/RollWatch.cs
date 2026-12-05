@@ -20,7 +20,6 @@ namespace LazyLoot;
 internal static unsafe class RollWatch
 {
     private const string Prefix = "[LazyLoot]";
-    private const int LogKindMask = 0x7F;
     private const long RosterRefreshMs = 1000;
 
     // 列號＝台服 LogMessage；空洞角色依各列巨集順序。
@@ -115,7 +114,7 @@ internal static unsafe class RollWatch
     {
         try
         {
-            var logKind = (int)type & LogKindMask;
+            var logKind = (int)type & LootSlot.LogKindMask;
             var templates = _templates ??= LoadTemplates();
             var relevant = false;
             foreach (var t in templates)
@@ -191,7 +190,7 @@ internal static unsafe class RollWatch
         for (var i = 0; i < items.Length; i++)
         {
             var it = items[i];
-            if (it.ChestObjectId is 0 or 0xE0000000 || it.ItemId == 0) continue;
+            if (LootSlot.IsEmpty(it.ChestObjectId, it.ItemId)) continue;
             signature = Mix(signature, it.ChestObjectId, it.ChestItemIndex, it.ItemId,
                 (uint)it.RollResult, (uint)it.RollState, (uint)i);
         }
@@ -203,8 +202,8 @@ internal static unsafe class RollWatch
         for (var i = 0; i < items.Length; i++)
         {
             var it = items[i];
-            if (it.ChestObjectId is 0 or 0xE0000000 || it.ItemId == 0) continue;
-            var baseId = it.ItemId >= 1_000_000 ? it.ItemId - 1_000_000 : it.ItemId;
+            if (LootSlot.IsEmpty(it.ChestObjectId, it.ItemId)) continue;
+            var baseId = LootSlot.BaseItemId(it.ItemId);
             Slots.Add(new LootSlotInfo(it.ChestObjectId, it.ChestItemIndex, baseId, ItemName(baseId),
                 SelfState(it), it.RollResult == RollResult.Awarded));
         }

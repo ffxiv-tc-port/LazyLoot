@@ -18,8 +18,6 @@ namespace LazyLoot;
 /// </summary>
 public unsafe class LootButtonsUi : Window, IDisposable
 {
-    private const string LootAddonName = "NeedGreed";
-
     private static readonly Vector4 ButtonColor = new(0.05f, 0.05f, 0.07f, 0.94f);
     private static readonly Vector4 ButtonHoveredColor = new(0.20f, 0.20f, 0.24f, 0.97f);
     private static readonly Vector4 ButtonActiveColor = new(0.32f, 0.32f, 0.38f, 1.00f);
@@ -63,25 +61,18 @@ public unsafe class LootButtonsUi : Window, IDisposable
     public override bool DrawConditions()
     {
         if (!LazyLoot.Config.ShowLootButtons) return false;
-        if (!GenericHelpers.TryGetAddonByName<AtkUnitBase>(LootAddonName, out var addon)) return false;
-        if (!GenericHelpers.IsAddonReady(addon) || addon->RootNode == null) return false;
-
-        // Field reads instead of the native GetScaledWidth/Height: nothing here can call a null function pointer.
-        var width = addon->RootNode->Width * addon->Scale;
-        var height = addon->RootNode->Height * addon->Scale;
-        if (width <= 0 || height <= 0) return false;
+        if (!Utils.TryGetLootWindowRect(out var lootPos, out var lootSize)) return false;
 
         var barHeight = ImGui.GetFrameHeight();
         var viewport = ImGuiHelpers.MainViewport;
-        var x = viewport.Pos.X + addon->X;
-        var y = viewport.Pos.Y + addon->Y + height;
+        var y = lootPos.Y + lootSize.Y;
 
         // No room below: go above the window instead, still outside it.
         if (y + barHeight > viewport.Pos.Y + viewport.Size.Y)
-            y = viewport.Pos.Y + addon->Y - barHeight;
+            y = lootPos.Y - barHeight;
 
-        _position = new Vector2(x, y);
-        _size = new Vector2(width, barHeight);
+        _position = new Vector2(lootPos.X, y);
+        _size = new Vector2(lootSize.X, barHeight);
         return true;
     }
 
