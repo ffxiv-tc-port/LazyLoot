@@ -1,6 +1,7 @@
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
+using System;
 using System.Collections.Generic;
 
 namespace LazyLoot;
@@ -117,6 +118,51 @@ public static class RestrictionLookup
     {
         var seen = new HashSet<uint>();
         return list.RemoveAll(r => !seen.Add(r.Id));
+    }
+}
+
+/// <summary>/lazy 與 /fulf 的參數：只看第一個字、整個字比對、不分大小寫（none、passall 之類不會被當成 on／pass）。</summary>
+public static class CommandArgs
+{
+    public enum FulfAction
+    {
+        Toggle,
+        On,
+        Off,
+        SetRoll,
+        Unknown,
+    }
+
+    /// <summary>need／greed／pass → 0／1／2（同 FulfRoll 的編號）；其餘 null。</summary>
+    public static int? ParseRoll(string? arguments) => FirstWord(arguments) switch
+    {
+        "need" => 0,
+        "greed" => 1,
+        "pass" => 2,
+        _ => null,
+    };
+
+    /// <summary>沒有參數＝切換開關；on／off；need／greed／pass＝改模式（<paramref name="roll"/>）；其餘 Unknown。</summary>
+    public static FulfAction ParseFulf(string? arguments, out int roll)
+    {
+        roll = -1;
+        var first = FirstWord(arguments);
+        switch (first)
+        {
+            case "": return FulfAction.Toggle;
+            case "on": return FulfAction.On;
+            case "off": return FulfAction.Off;
+        }
+
+        if (ParseRoll(first) is not { } r) return FulfAction.Unknown;
+        roll = r;
+        return FulfAction.SetRoll;
+    }
+
+    public static string FirstWord(string? arguments)
+    {
+        var words = (arguments ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return words.Length == 0 ? string.Empty : words[0].ToLowerInvariant();
     }
 }
 

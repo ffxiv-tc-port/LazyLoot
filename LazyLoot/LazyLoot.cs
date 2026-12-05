@@ -356,25 +356,36 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
     private static void FulfCommand(string command, string arguments)
     {
-        var res = GetResult(arguments);
-        if (res.HasValue)
-            Config.FulfRoll = res.Value;
-        else if (arguments.Contains("off", StringComparison.CurrentCultureIgnoreCase))
-            Config.FulfEnabled = false;
-        else if (arguments.Contains("on", StringComparison.CurrentCultureIgnoreCase))
-            Config.FulfEnabled = true;
-        else
-            Config.FulfEnabled = !Config.FulfEnabled;
+        switch (CommandArgs.ParseFulf(arguments, out var roll))
+        {
+            case CommandArgs.FulfAction.SetRoll:
+                Config.FulfRoll = roll;
+                break;
+            case CommandArgs.FulfAction.Off:
+                Config.FulfEnabled = false;
+                break;
+            case CommandArgs.FulfAction.On:
+                Config.FulfEnabled = true;
+                break;
+            case CommandArgs.FulfAction.Toggle:
+                Config.FulfEnabled = !Config.FulfEnabled;
+                break;
+            default:
+                ChatNotice("/fulf: unknown option '??'. Use /fulf [on|off] or /fulf need | greed | pass; /fulf alone turns automatic rolling on or off.".Loc(CommandArgs.FirstWord(arguments)));
+                break;
+        }
     }
 
     private void RollingCommand(string command, string arguments)
     {
-        var res = GetResult(arguments);
-        if (res.HasValue)
+        if (CommandArgs.ParseRoll(arguments) is not { } res)
         {
-            if (RejectWhileWeeklyPaused()) return;
-            _rollOption = RollArray[res.Value % 3];
+            ChatNotice("/lazy: unknown option '??'. Use /lazy need | greed | pass, /lazy rolls, /lazy diag [on|off], /lazy test <item ID or name>, or /lazy alone to open the settings.".Loc(CommandArgs.FirstWord(arguments)));
+            return;
         }
+
+        if (RejectWhileWeeklyPaused()) return;
+        _rollOption = RollArray[res];
     }
 
     /// <summary>Queues a roll on the current loot, same as /lazy need | greed | pass. Framework thread only.</summary>
@@ -394,24 +405,6 @@ public class LazyLoot : IDalamudPlugin, IDisposable
 
     private static string WeeklyPauseNotice
         => "Rolling is paused in this weekly lockout duty, so this roll was ignored. Leave the duty or turn off the weekly lockout setting to roll again.".Loc();
-
-    private static int? GetResult(string str)
-    {
-        if (str.Contains("need", StringComparison.OrdinalIgnoreCase))
-        {
-            return 0;
-        }
-        else if (str.Contains("greed", StringComparison.OrdinalIgnoreCase))
-        {
-            return 1;
-        }
-        else if (str.Contains("pass", StringComparison.OrdinalIgnoreCase))
-        {
-            return 2;
-        }
-
-        return null;
-    }
 
     private static void OnOpenConfigUi()
     {

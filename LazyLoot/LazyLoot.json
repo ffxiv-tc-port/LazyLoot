@@ -2,7 +2,7 @@
   "Author": "53m1k0l0n/Gidedin (Puni.sh)",
   "Name": "LazyLoot",
   "Punchline": "打怪但懶得選骰的擲骰插件。",
-  "Description": "以指令執行擲骰，支援 need | needonly | greed | pass | passall 等各種參數。\n可設定聊天與跳出訊息輸出，以及擲骰延遲。",
+  "Description": "以指令 /lazy need | greed | pass、拾取視窗旁的按鈕，或自動擲骰（/fulf，預設關閉）對戰利品擲骰；/lazy rolls 叫出擲骰名單，列出誰擲了、誰還沒擲。\n可設定放棄條件、聊天與跳出訊息輸出，以及擲骰延遲。",
   "Tags": [
     "plugin",
     "loot",
