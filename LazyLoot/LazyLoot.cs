@@ -47,6 +47,7 @@ public class LazyLoot : IDalamudPlugin, IDisposable
     private static readonly RollTally Tally = new();
     private static bool _rollFunctionMissingNotified;
     private static bool _weeklyPauseFulfNotified;
+    private static bool _noticeLootFailureLogged;
 
     /// <summary>每週限制任務暫停中：自動擲骰、/lazy 與拾取視窗按鈕一律不排入擲骰。</summary>
     internal static bool WeeklyPauseActive => Config is { RestrictionWeeklyLockoutItems: true, WeeklyLockoutDutyActive: true };
@@ -73,6 +74,9 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         PunishLibMain.Init(pluginInterface, "LazyLoot", new AboutPlugin() { Developer = "53m1k0l0n/Gidedin", IconPath = LocalIconPath(pluginInterface) });
 
         Config = Svc.PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        var configFixes = Config.Sanitize();
+        if (configFixes.Count > 0)
+            Svc.Log.Information($"[LazyLoot] 設定檔有不合法的值，已在載入時修正：{string.Join("、", configFixes)}");
         _configUi = new ConfigUi();
         _lootButtonsUi = new LootButtonsUi();
         _dtrEntry = Svc.DtrBar.Get("LazyLoot");
@@ -483,12 +487,12 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         //No rolling in cutscene.
         if (Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent]) return;
 
-        _nextRollTime = DateTime.Now.AddMilliseconds(Math.Max(1500, new Random()
-            .Next((int)(Config.MinRollDelayInSeconds * 1000),
-                (int)(Config.MaxRollDelayInSeconds * 1000))));
-
         try
         {
+            _nextRollTime = DateTime.Now.AddMilliseconds(Math.Max(1500, new Random()
+                .Next((int)(Config.MinRollDelayInSeconds * 1000),
+                    (int)(Config.MaxRollDelayInSeconds * 1000))));
+
             switch (Roller.RollOneItem(_rollOption, Tally))
             {
                 case Roller.RollOutcome.Continue:
@@ -577,7 +581,22 @@ public class LazyLoot : IDalamudPlugin, IDisposable
         }
     }
 
+    // 同一插件的聊天處理器由 Dalamud 一次 Invoke：這裡擲例外會讓之後訂閱的擲骰名單與診斷漏記這一則，所以整段自己接住。
     private void NoticeLoot(XivChatType type, int timestamp, ref SeString sender, ref SeString message, ref bool isHandled)
+    {
+        try
+        {
+            NoticeLootCore(type, message);
+        }
+        catch (Exception ex)
+        {
+            if (_noticeLootFailureLogged) return;
+            _noticeLootFailureLogged = true;
+            Svc.Log.Warning(ex, $"[LazyLoot] 處理聊天訊息失敗（type={(int)type}；之後同樣的失敗不再記錄）");
+        }
+    }
+
+    private static void NoticeLootCore(XivChatType type, SeString message)
     {
         // 🔴 必須在外面用旗標擋掉：這條路徑每一句聊天都會走到，內插是先算再交給 log，
         //    所以「等級關著就免費」不成立。共用「擲骰診斷記錄」這個開關，要調查時一起開。

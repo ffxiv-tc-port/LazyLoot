@@ -114,5 +114,38 @@ namespace LazyLoot
         public int Version { get; set; }
 
         public void Save() => Svc.PluginInterface.SavePluginConfig(this);
+
+        /// <summary>
+        /// 載入後修正會讓執行期擲例外的值（手改設定檔才會出現）：只改值、不改欄位。回傳修正說明，空＝沒動。
+        /// 契約：擲骰模式只有 0～2；每組延遲的下限不大於上限（Random.Next 遇到下限大於上限會擲例外）。
+        /// </summary>
+        public List<string> Sanitize()
+        {
+            var fixes = new List<string>();
+            if (FulfRoll is < 0 or > 2)
+            {
+                fixes.Add($"{nameof(FulfRoll)} {FulfRoll}→0");
+                FulfRoll = 0;
+            }
+
+            FixRange(ref MinRollDelayInSeconds, ref MaxRollDelayInSeconds, 0.5f, 1f, "RollDelay", fixes);
+            FixRange(ref FulfMinRollDelayInSeconds, ref FulfMaxRollDelayInSeconds, 1.5f, 3f, "FulfRollDelay", fixes);
+            return fixes;
+        }
+
+        private static void FixRange(ref float min, ref float max, float defaultMin, float defaultMax, string name, List<string> fixes)
+        {
+            if (!float.IsFinite(min) || !float.IsFinite(max))
+            {
+                fixes.Add($"{name} {min}～{max}→{defaultMin}～{defaultMax}");
+                (min, max) = (defaultMin, defaultMax);
+            }
+
+            if (min > max)
+            {
+                fixes.Add($"{name} {min}～{max}→{min}～{min}");
+                max = min;
+            }
+        }
     }
 }
