@@ -456,10 +456,7 @@ internal static class Roller
                 continue;
             }
 
-            // 物品規則（不是「不處理」）連週限道具也照規則擲；任務規則不會。
-            // RollState 20＝本週已取得過、只能放棄：照常交給決策（結果必為放棄），使用者本來也只能放棄。
-            var checkWeekly = LazyLoot.Config.RestrictionWeeklyLockoutItems && itemRule == null;
-            if (loot.WeeklyLootItem && (byte)loot.RollState != 20 && checkWeekly)
+            if (RollDecision.SkipForWeeklyLockout(LazyLoot.Config.RestrictionWeeklyLockoutItems, loot.WeeklyLootItem, (byte)loot.RollState))
                 continue;
 
             return true;

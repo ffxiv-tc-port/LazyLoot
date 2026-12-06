@@ -99,6 +99,13 @@ public static class RollDecision
         RollResult? rule = forcedPass ? RollResult.Passed : itemRule ?? dutyRule;
         return rule is { } r ? Merge(stateMax, r) : Merge(option, stateMax, generalRestrict);
     }
+
+    /// <summary>拾取格 RollState 20＝本週已取得過、只能放棄。</summary>
+    public const byte WeeklyAlreadyObtainedState = 20;
+
+    /// <summary>週限道具整件不擲（物品規則也不能覆蓋）；本週已取得過的照常交給決策，結果必為放棄。</summary>
+    public static bool SkipForWeeklyLockout(bool restrictWeekly, bool weeklyItem, byte rollState)
+        => restrictWeekly && weeklyItem && rollState != WeeklyAlreadyObtainedState;
 }
 
 /// <summary>物品／任務規則的查詢。實擲與試算、各處查找都用這一套，同一個 Id 有多筆時答案才一致。</summary>

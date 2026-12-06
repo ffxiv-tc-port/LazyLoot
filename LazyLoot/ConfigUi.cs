@@ -518,7 +518,7 @@ public class ConfigUi : Window, IDisposable
             () =>
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
-                ImGui.TextWrapped("These rules override every other restriction setting, including skipping items with a weekly lockout. Rolling still pauses inside a weekly lockout duty.".Loc());
+                ImGui.TextWrapped("These rules override every other restriction setting except skipping items with a weekly lockout. Rolling still pauses inside a weekly lockout duty.".Loc());
                 ImGui.PopStyleColor();
             });
         ImGui.Dummy(new Vector2(0, Utils.Px(6)));
