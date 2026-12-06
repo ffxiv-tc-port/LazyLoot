@@ -517,13 +517,12 @@ internal static class Roller
         var exdItem = ExdModule.GetItemRowById(itemId);
         if (exdItem is null)
         {
-            // 查不到時當作已解鎖是現行語意（會讓「已解鎖就放棄」放棄它）；先記下來看實機多常發生。
             if (MissingExdItemsLogged.Add(itemId))
-                Svc.Log.Information($"[LazyLoot] 道具 {itemId} 在遊戲的道具資料裡查不到（ExdModule.GetItemRowById 回 null），依現行規則當作已解鎖");
-            return true;
+                Svc.Log.Information($"[LazyLoot] 道具 {itemId} 在遊戲的道具資料裡查不到（ExdModule.GetItemRowById 回 null），當作未解鎖（不會因「已解鎖就放棄」而放棄它）");
+            return RollDecision.IsUnlocked(false, 0);
         }
 
-        return UIState.Instance()->IsItemActionUnlocked(exdItem) is 1;
+        return RollDecision.IsUnlocked(true, UIState.Instance()->IsItemActionUnlocked(exdItem));
     }
 
     public static uint ConvertSealsToIlvl(int sealAmnt)
