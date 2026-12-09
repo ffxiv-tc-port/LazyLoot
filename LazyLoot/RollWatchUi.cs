@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using TcUiKit;
 
 namespace LazyLoot;
 
@@ -152,15 +153,10 @@ public unsafe class RollWatchUi : Window
     {
         var maxWidth = 320f * ImGui.GetFontSize() / 16f;
         ImGui.TextColored(ImGuiColors.DalamudGrey, "Roll List".Loc());
-        ImGui.SameLine();
-        ImGui.TextColored(ImGuiColors.DalamudGrey, "(?)");
-        if (ImGui.IsItemHovered())
+        if (TcUi.InfoMarker())
         {
-            ImGui.BeginTooltip();
-            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 22f);
+            using var tip = TcUi.BeginTooltip();
             ImGui.TextUnformatted("Rolled: players whose \"cast lots\" message appeared in chat (need or greed).\n\nNot seen rolling (or passed): the game never announces a pass, so everyone on this list has either not rolled yet or already passed. Only you know your own pass for sure, so you are left off once you pass.\n\nThe list only covers your own party unless someone outside it is seen rolling.".Loc());
-            ImGui.PopTextWrapPos();
-            ImGui.EndTooltip();
         }
 
         if (_rosterHealth != RosterHealth.Ok)

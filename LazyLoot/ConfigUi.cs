@@ -21,6 +21,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using ECommons.Reflection;
+using TcUiKit;
 
 namespace LazyLoot;
 
@@ -319,7 +320,8 @@ public class ConfigUi : Window, IDisposable
 
     private static void DrawUserRestrictionEverywhere()
     {
-        ImGui.TextWrapped("Settings in this page will apply to every single item, even if they are tradeable or not.".Loc());
+        ImGui.TextUnformatted("Scope and priority".Loc());
+        ImGuiComponents.HelpMarker("Settings in this page will apply to every single item, even if they are tradeable or not.".Loc());
         ImGui.Separator();
         Changed(ImGui.Checkbox("Pass on items with an item level below".Loc(),
             ref LazyLoot.Config.RestrictionIgnoreItemLevelBelow));
@@ -417,7 +419,7 @@ public class ConfigUi : Window, IDisposable
         if (LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold < 0)
             LazyLoot.Config.RestrictionLootLowerThanJobIlvlTreshold = 0;
         ImGui.SameLine();
-        ImGui.Text("item levels lower than your current job item level (\u2605 ??).".Loc(Utils.GetPlayerIlevel()));
+        ImGui.Text(JobIlvlLabel(Utils.GetPlayerIlevel()));
         ImGuiComponents.HelpMarker("This setting will only apply to gear you can need on.".Loc());
 
         Changed(ImGui.Checkbox("###RestrictionLootIsJobUpgrade", ref LazyLoot.Config.RestrictionLootIsJobUpgrade));
@@ -458,6 +460,18 @@ public class ConfigUi : Window, IDisposable
         _sealLabel = "(item level ?? and below)".Loc(Roller.ConvertSealsToIlvl(seals));
         _sealLabelFor = seals;
         return _sealLabel;
+    }
+
+    private static int _jobIlvlLabelFor = int.MinValue;
+    private static string _jobIlvlLabel = string.Empty;
+
+    // 每幀都畫：只在裝備等級變了才重組字串。
+    private static string JobIlvlLabel(int ilvl)
+    {
+        if (ilvl == _jobIlvlLabelFor) return _jobIlvlLabel;
+        _jobIlvlLabel = "item levels lower than your current job item level (\u2605 ??).".Loc(ilvl);
+        _jobIlvlLabelFor = ilvl;
+        return _jobIlvlLabel;
     }
 
     private static void CenterText()
@@ -518,8 +532,9 @@ public class ConfigUi : Window, IDisposable
             () =>
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
-                ImGui.TextWrapped("These rules override every other restriction setting except skipping items with a weekly lockout. Rolling still pauses inside a weekly lockout duty.".Loc());
+                ImGui.TextUnformatted("Scope and priority".Loc());
                 ImGui.PopStyleColor();
+                ImGuiComponents.HelpMarker("These rules override every other restriction setting except skipping items with a weekly lockout. Rolling still pauses inside a weekly lockout duty.".Loc());
             });
         ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         ImGui.Separator();
@@ -811,8 +826,9 @@ public class ConfigUi : Window, IDisposable
             () =>
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudYellow);
-                ImGui.TextWrapped("These rules override the main restriction settings, but is overriden by the item restriction settings if they happen to collide.".Loc());
+                ImGui.TextUnformatted("Scope and priority".Loc());
                 ImGui.PopStyleColor();
+                ImGuiComponents.HelpMarker("These rules override the main restriction settings, but is overriden by the item restriction settings if they happen to collide.".Loc());
             });
         ImGui.Dummy(new Vector2(0, Utils.Px(6)));
         ImGui.Separator();
@@ -1131,9 +1147,11 @@ public class ConfigUi : Window, IDisposable
 
         using (ImRaii.Disabled(!LazyLoot.Config.ShowRollWatch))
         {
-            if (ImGui.Checkbox("Also show a small window when loot is stuck and the loot window is closed".Loc(),
+            if (ImGui.Checkbox("Small window when loot is stuck###LazyLootShowRollWatchFloating".Loc(),
                     ref LazyLoot.Config.ShowRollWatchFloating))
                 LazyLoot.Config.Save();
+            // 在停用區段裡：Dalamud HelpMarker 停用中不出 tooltip，所以用 kit。
+            TcUi.InfoMarker("Also show a small window when loot is stuck and the loot window is closed".Loc());
 
             ImGui.SetNextItemWidth(Utils.Px(100));
             if (ImGui.SliderInt("Seconds an item must wait before the small window appears".Loc(),
