@@ -1,116 +1,34 @@
-[![image](https://discordapp.com/api/guilds/1001823907193552978/embed.png?style=banner2)](https://discord.gg/Zzrcc8kmvy)
+# LazyLoot
 
-# FFXIV LazyLoot
+[LazyLoot](https://github.com/PunishXIV/LazyLoot) 的台服移植版，快速且一致地處理擲骰，支援全自動擲骰與依道具/任務自訂規則。
 
-LazyLoot is a Dalamud plugin that helps you roll on loot quickly and consistently. It can issue one-time rolls on everything in the current chest, or run fully automatic rolls (FULF) with delays and filters so it still feels like a real person at the keyboard. It also lets you define global rules and overrides per item or duty so your loot preferences are always respected.
+## 功能
 
-## Quick start
+- **快速擲骰**：`/lazy need`、`/lazy greed`、`/lazy pass` 對目前戰利品一次套用需求/貪婪/放棄（需求失敗自動改貪婪，貪婪失敗自動改放棄）
+- **擲骰視窗按鈕**：遊戲擲骰視窗正下方的「全部需求／全部貪婪／全部放棄」三顆按鈕，效果與 `/lazy need|greed|pass` 相同，只有按下才擲
+- **FULF 全自動擲骰**（預設關閉）：啟用後依需求/貪婪/放棄模式自動擲骰，並可設定最短/最長延遲避免動作過快；兩件之間至少間隔 1.5 秒
+- **擲骰名單**：每件還在擲骰中的戰利品列出誰已擲骰、誰還沒看到擲骰（遊戲不通知放棄，所以也含已放棄的人），貼在擲骰視窗旁；擲骰視窗沒開、戰利品卡住時另外浮出小視窗（可關，下一輪再出現），`/lazy rolls` 立刻叫出
+- **全域規則篩選**：依裝備等級、非本職業裝備、已解鎖收藏（坐騎、寵物、坐騎裝甲、九宮幻卡、管弦樂琴樂譜、褪色複製品、表情動作、髮型）、裝備升級判斷（低於目前職業等級/不是升級）、上繳大國防聯軍可換的軍票數低於下限等條件自動放棄；投影用道具永不放棄；每週次數限制任務內自動暫停擲骰
+- **道具/任務個別規則**：可針對特定道具 ID 或特定任務設定需求/貪婪/放棄/不處理，並套用優先於全域規則；支援清單匯出/匯入
+- **診斷模式**：於聊天欄印出每次判斷「為何放棄」等原因，方便排查規則設定
+- **輸出與提示**：擲骰結果可印至聊天欄，或以彈出提示顯示
+- **伺服器資訊列（DTR）**：顯示目前 FULF 模式，左鍵／右鍵依正反順序切換模式，Ctrl＋點擊開關設定視窗
+- **指令**：`/lazyloot`／`/lazy`（開啟設定視窗）、`/lazy need|greed|pass`、`/lazy rolls`（叫出擲骰名單）、`/lazy test <道具ID或名稱>`（試算特定道具會被如何處理，與實際擲骰同一套判斷；`item` 可加可不加）、`/lazy diag [on|off]`（切換擲骰診斷記錄）、`/fulf [on|off]`、`/fulf need|greed|pass`、`/fulf`（切換自動擲骰開關）；看不懂的參數會在聊天欄回一行用法
 
-* Add this Repo URL to your Dalamud Experimental settings `/xlsettings > Experimental Tab`:
+## 台服版的修改
 
-```
-https://love.puni.sh/ment.json
-```
-* Install the plugin from the `/xlplugins > All Plugins > Lazy Loot`.
-* `/lazy` opens the configuration window.
-* Use `/lazy need`, `/lazy greed`, or `/lazy pass` to roll on the currently available loot.
-* If you want hands-free rolls, enable FULF in the config or with `/fulf`.
+- 修正台服上全自動擲骰從不觸發（擲骰提示在台服是另一種聊天類型）。
+- 擲骰提示與週限次提示的比對改走與資料表同一套文字解析，句子帶特殊格式時也比得中。
+- 擲骰診斷記錄改為預設關閉。
+- 新增擲骰視窗按鈕與擲骰名單；提供 `LazyLoot.StopAll` 急停（取消進行中的這一輪，不改設定）。
+- 同一件連續 3 次沒擲成就跳過並在聊天欄提示（原本無限重試）；找不到遊戲擲骰函式、或遊戲資料裡找不到「請擲骰」訊息時在聊天欄提示，不靜默失效。
+- 每週次數限制任務的暫停在自動擲骰關著時也有效，暫停中按指令或按鈕會說明原因而不擲。
+- 擲骰用語對齊台服官方（需求／貪婪／放棄）；介面與伺服器資訊列繁體中文化。
 
-## Commands
+## 安裝
 
-### Base commands
+`/xlsettings` 開「Dalamud 設定」→「試驗性功能」→「第三方插件倉庫」，加入 `https://raw.githubusercontent.com/ffxiv-tc-port/DalamudPluginsTC/main/repo.json` 並啟用、儲存，再到「插件管理員」（`/xlplugins`）安裝；同一個插件只裝這裡的版本，不要同時裝上游版。
 
-| Command | What it does |
-| --- | --- |
-| `/lazyloot` | Opens the LazyLoot config window. |
-| `/lazy` | Opens the config window by default. Add a roll option to roll on current items. |
-| `/lazy need` | Roll need for everything. If you can’t need, it will greed, and if you can’t greed, it will pass. |
-| `/lazy greed` | Roll greed for everything. If you can’t greed, it will pass. |
-| `/lazy pass` | Pass on everything you haven’t rolled on yet. |
-| `/lazy test <itemId>` | Prints what LazyLoot *would* do for a specific item ID, based on your current settings. |
+原作者：[PunishXIV/LazyLoot](https://github.com/PunishXIV/LazyLoot)
 
-### FULF (Fancy Ultimate Lazy Feature)
-
-| Command | What it does |
-| --- | --- |
-| `/fulf` | Toggle FULF on/off. |
-| `/fulf on` | Enable FULF. |
-| `/fulf off` | Disable FULF. |
-| `/fulf need` | Set FULF to Need mode (uses the same rules as `/lazy need`). |
-| `/fulf greed` | Set FULF to Greed mode (uses the same rules as `/lazy greed`). |
-| `/fulf pass` | Set FULF to Pass mode (uses the same rules as `/lazy pass`). |
-
-## How it works
-
-LazyLoot watches the loot roll window and applies your rules in this order:
-
-1. **Per-item rules** override everything else.
-2. **Per-duty rules** override global rules (but not per-item rules).
-3. **Global rules** apply everywhere else.
-4. If FULF is enabled, it will automatically roll using the same logic as `/lazy need`, `/lazy greed`, or `/lazy pass`.
-
-You also control how quickly rolls happen with min/max delay ranges, both for manual `/lazy` rolls and for FULF.
-
-## Configuration guide
-
-### Rolling behavior
-
-* **Rolling delay between items**: set minimum and maximum delay for `/lazy need/greed/pass` rolls.
-* **FULF delay range**: Min/max delay for auto rolls (minimum enforced to avoid suspiciously fast rolls).
-
-### Loot filters (global rules)
-
-These rules apply to all loot unless overridden by per-item or per-duty settings:
-
-* **Item level filter**: automatically pass on items below a chosen item level.
-* **Unlocked collection filter**: pass on items you already have unlocked. You can also target specific categories instead of everything at once:
-  * Mounts
-  * Minions
-  * Bardings
-  * Triple Triad cards
-  * Emotes/hairstyles
-  * Orchestrion rolls
-  * Faded copies
-  * *There is also the option to only pass already obtained unlockables if they are untradeables*
-* **Other-job items**: pass on gear you can’t use on your current job.
-* **Weekly lockout protection**: suspend rolling in weekly lockout duties.
-* **Low-ilvl gear rule**: for gear you *can* need, decide whether to greed or pass if it’s below your current job’s item level by a configurable threshold.
-* **Not an upgrade rule**: for gear you *can* need, decide whether to greed or pass if your equipped gear is higher item level.
-* **Grand Company seals rule**: pass on gear with expert delivery seal value below a chosen amount.
-* **Never pass glamour**: always roll on glamour items (item level 1 gear) even if other rules would pass them.
-
-### Custom item rules (overrides)
-
-You can set explicit roll rules per item:
-
-* Choose **Need**, **Greed**, **Pass**, or **Do nothing**.
-* Enable/disable each rule individually.
-* Add items by search or ID.
-* Export and import your list via clipboard for easy sharing or backups.
-
-### Custom duty rules (overrides)
-
-The same override system exists for duties:
-
-* Choose **Need**, **Greed**, **Pass**, or **Do nothing** per duty.
-* Enable/disable each rule individually.
-* Add duties by search or ID.
-* Export and import duty rules via clipboard.
-
-### Output & feedback
-
-* **Chat message**: print a summary of the rolls to chat.
-* **Toast notifications**: show results as quest/normal/error toasts.
-
-### Diagnostics & safety
-
-* **Diagnostics mode**: print extra “why it passed” messages to help you troubleshoot.
-* **Don’t pass on items that fail to roll**: prevents emergency passes when rolls fail.
-
-### DTR (Server Info Bar) display
-
-LazyLoot shows a DTR entry with your current FULF mode. You can toggle the entry on/off from the config, and the DTR entry can be clicked to cycle FULF modes (left/right click) or open the config with Ctrl+click.
-
----
-
-If you’re unsure how a specific item will be handled, use `/lazy test <Item ID or Item Name>` and check the result in chat.
+授權：GPL-3.0（見 LICENSE）
